@@ -104,53 +104,104 @@
     resizeCanvas();
     window.addEventListener("resize", resizeCanvas);
 
-    // Ancho reducido del camino (pasillo estrecho)
-    function getPathBounds() {
-      const pathWidth = Math.min(170, canvas.width * 0.42);
-      const centerX = canvas.width / 2;
+    // Ancho reducido de la pista
+    function getPathWidth() {
+      return Math.min(110, canvas.width * 0.28);
+    }
+
+    let distance = 0;
+
+    // Curvas pronunciadas a lo largo de la distancia `s`
+    function getCurveCenterX(s) {
+      const pw = getPathWidth();
+      const maxOffset = Math.max(55, canvas.width * 0.5 - pw * 0.5 - 14);
+      const wave =
+        0.65 * Math.sin(s * 0.0082) +
+        0.35 * Math.sin(s * 0.0165 + 0.7);
+      return canvas.width / 2 + wave * maxOffset;
+    }
+
+    function getPathAtScreenY(screenY) {
+      const s = distance + (player.y - screenY);
+      const centerX = getCurveCenterX(s);
+      const width = getPathWidth();
       return {
-        left: centerX - pathWidth / 2,
-        right: centerX + pathWidth / 2,
-        width: pathWidth
+        s,
+        centerX,
+        left: centerX - width / 2,
+        right: centerX + width / 2,
+        width
       };
     }
 
-    let tiltX = 0;
+    let rawAx = 0;
+    let rawAy = 0;
+    let neutralAx = 0;
+    let neutralAy = 0;
+    let calibrated = false;
     let sensorActive = false;
-    let pointerTargetX = null;
+
+    let pointerActive = false;
+    let pointerPos = null;
 
     const player = {
       x: canvas.width / 2,
       y: canvas.height * 0.72,
-      r: 15,
+      r: 13,
       vx: 0,
-      lateralSpeed: 340,
+      lateralSpeed: 320,
+      maxForwardSpeed: 300,
+      maxBackwardSpeed: 210,
       scale: 1
     };
 
-    let trackScroll = 0;
-    let trackSpeed = 190;
+    // Objetivos persistentes en coordenadas de pista (s, laneOffset)
     let targets = [];
-    let spawnTimer = 0;
+    let generatedUpToS = 80;
     let score = 0;
     let gameOver = false;
     let falling = false;
     let lastTime = performance.now();
 
+    function ensureTargets() {
+      const targetS = distance + canvas.height * 1.8;
+      const pw = getPathWidth();
+      const margin = 16;
+      const maxLane = Math.max(8, pw / 2 - margin);
+
+      while (generatedUpToS < targetS) {
+        generatedUpToS += 110 + Math.random() * 55;
+        const laneOffset = (Math.random() * 2 - 1) * maxLane;
+        targets.push({
+          s: generatedUpToS,
+          laneOffset,
+          r: 11,
+          collected: false
+        });
+      }
+    }
+
+    function triggerFall() {
+      if (falling) return;
+      falling = true;
+      player.vx = 0;
+    }
+
     function resetGame() {
-      player.x = canvas.width / 2;
+      distance = 0;
+      player.x = getCurveCenterX(0);
       player.y = canvas.height * 0.72;
       player.vx = 0;
       player.scale = 1;
-      trackScroll = 0;
-      trackSpeed = 190;
       targets = [];
-      spawnTimer = 0.25;
+      generatedUpToS = 80;
       score = 0;
       gameOver = false;
       falling = false;
+      calibrated = false;
       scoreEl.textContent = "0";
       overlay.classList.remove("visible");
+      ensureTargets();
       lastTime = performance.now();
     }
 
@@ -159,8 +210,13 @@
     function handleMotion(e) {
       const acc = e.accelerationIncludingGravity;
       if (!acc) return;
-      const ax = acc.x || 0;
-      tiltX = Math.max(-1, Math.min(1, -ax / 4.2));
+      rawAx = acc.x || 0;
+      rawAy = acc.y || 0;
+      if (!calibrated) {
+        neutralAx = rawAx;
+        neutralAy = rawAy;
+        calibrated = true;
+      }
     }
 
     async function enableSensors() {
@@ -173,6 +229,7 @@
           }
         }
         window.addEventListener("devicemotion", handleMotion);
+        calibrated = false;
         sensorActive = true;
         sensorBtn.textContent = "Sensor activo";
       } catch (err) {
@@ -182,45 +239,28 @@
 
     sensorBtn.addEventListener("click", enableSensors);
 
-    // Respaldo táctil en pantalla
+    // Respaldo táctil: arrastra a los lados; toca arriba para avanzar o abajo para retroceder
     canvas.addEventListener("pointerdown", (e) => {
       const rect = canvas.getBoundingClientRect();
-      pointerTargetX = e.clientX - rect.left;
+      pointerActive = true;
+      pointerPos = { x: e.clientX - rect.left, y: e.clientY - rect.top };
     });
     canvas.addEventListener("pointermove", (e) => {
-      if (pointerTargetX === null) return;
+      if (!pointerActive) return;
       const rect = canvas.getBoundingClientRect();
-      pointerTargetX = e.clientX - rect.left;
+      pointerPos = { x: e.clientX - rect.left, y: e.clientY - rect.top };
     });
     window.addEventListener("pointerup", () => {
-      pointerTargetX = null;
+      pointerActive = false;
+      pointerPos = null;
     });
-
-    function spawnTargetOnPath() {
-      const path = getPathBounds();
-      const margin = 22;
-      const minX = path.left + margin;
-      const maxX = path.right - margin;
-      const x = minX + Math.random() * Math.max(10, maxX - minX);
-      targets.push({
-        x,
-        y: -24,
-        r: 13
-      });
-    }
-
-    function triggerFall() {
-      if (falling) return;
-      falling = true;
-      player.vx = 0;
-    }
 
     function update(dt) {
       if (gameOver) return;
 
-      const path = getPathBounds();
+      ensureTargets();
+      const pathAtPlayer = getPathAtScreenY(player.y);
 
-      // Animación de caída al salir del camino
       if (falling) {
         player.scale = Math.max(0, player.scale - dt * 2.4);
         player.y += dt * 90;
@@ -233,55 +273,73 @@
         return;
       }
 
-      // El camino avanza de forma continua y acelera suavemente
-      trackSpeed = 190 + Math.min(180, score * 4);
-      trackScroll = (trackScroll + trackSpeed * dt) % 48;
+      let tiltX = 0;
+      let moveFactor = 0; // > 0 avanza, < 0 retrocede, 0 pista quieta
 
-      // Movimiento lateral para dirigir al personaje hacia los objetivos del camino
-      if (pointerTargetX !== null) {
-        const diff = pointerTargetX - player.x;
-        player.vx = Math.max(-player.lateralSpeed, Math.min(player.lateralSpeed, diff * 7));
-      } else if (sensorActive) {
-        const deadzone = 0.08;
-        const mx = Math.abs(tiltX) > deadzone ? tiltX : 0;
-        player.vx = mx * player.lateralSpeed;
-      } else {
-        player.vx *= 0.85;
+      if (sensorActive && calibrated) {
+        const dxTilt = rawAx - neutralAx;
+        const dyTilt = rawAy - neutralAy;
+
+        if (Math.abs(dxTilt) > 0.65) {
+          tiltX = Math.max(-1, Math.min(1, -dxTilt / 3.8));
+        }
+
+        const pitch = -dyTilt;
+        if (pitch > 0.75) {
+          moveFactor = Math.min(1, (pitch - 0.75) / 3.8);
+        } else if (pitch < -0.75) {
+          moveFactor = Math.max(-1, (pitch + 0.75) / 3.8);
+        }
+      } else if (pointerActive && pointerPos) {
+        const diffX = pointerPos.x - player.x;
+        tiltX = Math.max(-1, Math.min(1, diffX / 70));
+        moveFactor = pointerPos.y < player.y ? 0.85 : -0.75;
       }
 
+      player.vx = tiltX * player.lateralSpeed;
       player.x += player.vx * dt;
 
-      // Si el centro del jugador sale de los bordes del camino, cae
-      if (player.x < path.left || player.x > path.right) {
+      // Caída al salir de los bordes curvos del camino
+      if (player.x < pathAtPlayer.left || player.x > pathAtPlayer.right) {
         triggerFall();
         return;
       }
 
-      // Genera objetivos a lo largo del camino que avanza hacia el jugador
-      spawnTimer -= dt;
-      if (spawnTimer <= 0) {
-        spawnTargetOnPath();
-        spawnTimer = Math.max(0.42, 0.95 - score * 0.01);
+      // La pista solo avanza o retrocede cuando hay inclinación/movimiento
+      let travelSpeed = 0;
+      if (moveFactor > 0) {
+        travelSpeed = moveFactor * (player.maxForwardSpeed + Math.min(120, score * 3));
+      } else if (moveFactor < 0) {
+        travelSpeed = moveFactor * player.maxBackwardSpeed;
       }
 
-      for (let i = targets.length - 1; i >= 0; i--) {
-        const t = targets[i];
-        t.y += trackSpeed * dt;
+      if (Math.abs(travelSpeed) > 1) {
+        distance = Math.max(0, distance + travelSpeed * dt);
+        ensureTargets();
+      }
 
-        const dx = player.x - t.x;
-        const dy = player.y - t.y;
+      const currentPath = getPathAtScreenY(player.y);
+      const playerLane = player.x - currentPath.centerX;
+
+      for (let i = 0; i < targets.length; i++) {
+        const t = targets[i];
+        if (t.collected) continue;
+
+        const screenY = player.y - (t.s - distance);
+        if (screenY < -40 || screenY > canvas.height + 40) continue;
+
+        const pRow = getPathAtScreenY(screenY);
+        const worldX = pRow.centerX + t.laneOffset;
+
+        const dx = player.x - worldX;
+        const dy = player.y - screenY;
         const distSq = dx * dx + dy * dy;
         const hitR = player.r + t.r;
 
-        if (distSq <= hitR * hitR) {
+        if (distSq <= hitR * hitR || (Math.abs(t.s - distance) < 16 && Math.abs(t.laneOffset - playerLane) < hitR)) {
+          t.collected = true;
           score += 1;
           scoreEl.textContent = score;
-          targets.splice(i, 1);
-          continue;
-        }
-
-        if (t.y > canvas.height + t.r) {
-          targets.splice(i, 1);
         }
       }
     }
@@ -289,37 +347,70 @@
     function draw() {
       ctx.clearRect(0, 0, canvas.width, canvas.height);
 
-      const path = getPathBounds();
+      const step = 10;
+      const leftPts = [];
+      const rightPts = [];
 
-      // Superficie del camino estrecho
+      for (let y = -step; y <= canvas.height + step; y += step) {
+        const p = getPathAtScreenY(y);
+        leftPts.push({ x: p.left, y });
+        rightPts.push({ x: p.right, y });
+      }
+
+      // Superficie del camino curvo estrecho
       ctx.fillStyle = "#1e293b";
-      ctx.fillRect(path.left, 0, path.width, canvas.height);
+      ctx.beginPath();
+      ctx.moveTo(leftPts[0].x, leftPts[0].y);
+      for (let i = 1; i < leftPts.length; i++) {
+        ctx.lineTo(leftPts[i].x, leftPts[i].y);
+      }
+      for (let i = rightPts.length - 1; i >= 0; i--) {
+        ctx.lineTo(rightPts[i].x, rightPts[i].y);
+      }
+      ctx.closePath();
+      ctx.fill();
 
-      // Líneas transversales que muestran el avance del camino
+      // Líneas transversales fijas a la pista (solo se mueven cuando avanzas o retrocedes)
       ctx.strokeStyle = "rgba(148, 163, 184, 0.22)";
       ctx.lineWidth = 2;
-      for (let y = -48 + trackScroll; y < canvas.height + 48; y += 48) {
+      const rungStep = 48;
+      const firstRung = Math.floor((distance - 120) / rungStep) * rungStep;
+      for (let s = firstRung; s < distance + canvas.height + 120; s += rungStep) {
+        const sy = player.y - (s - distance);
+        if (sy < -20 || sy > canvas.height + 20) continue;
+        const pRow = getPathAtScreenY(sy);
         ctx.beginPath();
-        ctx.moveTo(path.left + 8, y);
-        ctx.lineTo(path.right - 8, y);
+        ctx.moveTo(pRow.left + 6, sy);
+        ctx.lineTo(pRow.right - 6, sy);
         ctx.stroke();
       }
 
       // Bordes laterales marcados del camino (peligro de caída)
       ctx.strokeStyle = "#f59e0b";
       ctx.lineWidth = 4;
+
       ctx.beginPath();
-      ctx.moveTo(path.left, 0);
-      ctx.lineTo(path.left, canvas.height);
-      ctx.moveTo(path.right, 0);
-      ctx.lineTo(path.right, canvas.height);
+      ctx.moveTo(leftPts[0].x, leftPts[0].y);
+      for (let i = 1; i < leftPts.length; i++) ctx.lineTo(leftPts[i].x, leftPts[i].y);
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.moveTo(rightPts[0].x, rightPts[0].y);
+      for (let i = 1; i < rightPts.length; i++) ctx.lineTo(rightPts[i].x, rightPts[i].y);
       ctx.stroke();
 
       // Objetivos en el camino
-      for (const t of targets) {
+      for (let i = 0; i < targets.length; i++) {
+        const t = targets[i];
+        if (t.collected) continue;
+        const sy = player.y - (t.s - distance);
+        if (sy < -40 || sy > canvas.height + 40) continue;
+        const pRow = getPathAtScreenY(sy);
+        const worldX = pRow.centerX + t.laneOffset;
+
         ctx.fillStyle = "#22c55e";
         ctx.beginPath();
-        ctx.arc(t.x, t.y, t.r, 0, Math.PI * 2);
+        ctx.arc(worldX, sy, t.r, 0, Math.PI * 2);
         ctx.fill();
       }
 
@@ -342,6 +433,7 @@
       requestAnimationFrame(loop);
     }
 
+    ensureTargets();
     requestAnimationFrame(loop);
   </script>
 </body>
