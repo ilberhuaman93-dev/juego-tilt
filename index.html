@@ -104,19 +104,33 @@
     resizeCanvas();
     window.addEventListener("resize", resizeCanvas);
 
+    function drawRoundedRect(x, y, w, h, r) {
+      const radius = Math.min(r, w / 2, h / 2);
+      ctx.beginPath();
+      ctx.moveTo(x + radius, y);
+      ctx.lineTo(x + w - radius, y);
+      ctx.quadraticCurveTo(x + w, y, x + w, y + radius);
+      ctx.lineTo(x + w, y + h - radius);
+      ctx.quadraticCurveTo(x + w, y + h, x + w - radius, y + h);
+      ctx.lineTo(x + radius, y + h);
+      ctx.quadraticCurveTo(x, y + h, x, y + h - radius);
+      ctx.lineTo(x, y + radius);
+      ctx.quadraticCurveTo(x, y, x + radius, y);
+      ctx.closePath();
+      ctx.fill();
+    }
+
     function getPathWidth() {
       return Math.max(86, Math.min(112, canvas.width * 0.28));
     }
 
     let distance = 0;
 
-    // Curvas mucho más pronunciadas y cerradas sin espirales
     function getCurveX(s) {
       const pw = getPathWidth();
       const safeMargin = pw * 0.5 + 16;
       const maxReach = Math.max(70, canvas.width * 0.5 - safeMargin);
 
-      // Mezcla de curvas amplias y giros cerrados más frecuentes
       const wave =
         0.62 * Math.sin(s * 0.0088) +
         0.38 * Math.sin(s * 0.0175 + 0.85);
@@ -420,7 +434,6 @@
         samples.push(getTrackSample(s));
       }
 
-      // 1. Relleno continuo del camino con curvas pronunciadas
       if (samples.length > 1) {
         ctx.fillStyle = "#1e293b";
         ctx.beginPath();
@@ -438,7 +451,6 @@
         ctx.fill();
       }
 
-      // 2. Líneas transversales del camino
       ctx.strokeStyle = "rgba(148, 163, 184, 0.22)";
       ctx.lineWidth = 2;
       const rungStep = 40;
@@ -452,7 +464,6 @@
         ctx.stroke();
       }
 
-      // 3. Bordes laterales ámbar
       ctx.strokeStyle = "#f59e0b";
       ctx.lineWidth = 4;
       if (samples.length > 1) {
@@ -473,7 +484,6 @@
         ctx.stroke();
       }
 
-      // 4. Recompensas verdes y obstáculos rojos
       for (let i = 0; i < entities.length; i++) {
         const ent = entities[i];
         if (ent.collected) continue;
@@ -494,14 +504,11 @@
           const angle = Math.atan2(pt.ny, pt.nx);
           ctx.rotate(angle);
           ctx.fillStyle = "#ef4444";
-          ctx.beginPath();
-          ctx.roundRect(-ent.w / 2, -ent.h / 2, ent.w, ent.h, 4);
-          ctx.fill();
+          drawRoundedRect(-ent.w / 2, -ent.h / 2, ent.w, ent.h, 4);
           ctx.restore();
         }
       }
 
-      // 5. Jugador y su sombra
       const pSample = getTrackSample(distance);
       const px = pSample.x + pSample.nx * player.laneOffset;
       const py = pSample.y + pSample.ny * player.laneOffset;
@@ -529,8 +536,14 @@
     function loop(now) {
       const dt = Math.min(0.05, (now - lastTime) / 1000);
       lastTime = now;
-      update(dt);
-      draw();
+      try {
+        update(dt);
+        draw();
+      } catch (err) {
+        ctx.fillStyle = "#f8fafc";
+        ctx.font = "13px sans-serif";
+        ctx.fillText("Error: " + err.message, 16, 90);
+      }
       requestAnimationFrame(loop);
     }
 
