@@ -3,15 +3,18 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>Camino Tilt - 3 Niveles</title>
+  <title>Camino Tilt - Avance y Obstáculos</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; touch-action: none; }
-    html, body {
-      width: 100%;
-      height: 100%;
+    body {
       background: #090d16;
       color: #f8fafc;
       font-family: system-ui, -apple-system, sans-serif;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      min-height: 100vh;
       overflow: hidden;
     }
     #hud {
@@ -22,31 +25,26 @@
       display: flex;
       justify-content: space-between;
       align-items: center;
-      gap: 6px;
+      gap: 8px;
       z-index: 10;
       pointer-events: none;
-    }
-    .hud-group {
-      display: flex;
-      align-items: center;
-      gap: 6px;
-      pointer-events: auto;
     }
     .pill {
       background: rgba(15, 23, 42, 0.88);
       border: 1px solid rgba(148, 163, 184, 0.25);
-      padding: 8px 12px;
+      padding: 8px 14px;
       border-radius: 999px;
-      font-size: 13px;
+      font-size: 14px;
       font-weight: 600;
+      pointer-events: auto;
     }
     button {
       background: #2563eb;
       color: #fff;
       border: none;
-      padding: 9px 14px;
+      padding: 10px 16px;
       border-radius: 999px;
-      font-size: 13px;
+      font-size: 14px;
       font-weight: 600;
       cursor: pointer;
       pointer-events: auto;
@@ -54,31 +52,9 @@
     button:active { transform: scale(0.97); }
     canvas {
       display: block;
-      width: 100%;
-      max-width: 480px;
-      height: 100%;
-      margin: 0 auto;
       background: #090d16;
       box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
     }
-    #banner {
-      position: fixed;
-      top: 64px;
-      left: 50%;
-      transform: translateX(-50%);
-      background: rgba(37, 99, 235, 0.92);
-      color: #fff;
-      padding: 8px 18px;
-      border-radius: 999px;
-      font-size: 14px;
-      font-weight: 700;
-      z-index: 15;
-      opacity: 0;
-      transition: opacity 0.25s ease;
-      pointer-events: none;
-      white-space: nowrap;
-    }
-    #banner.visible { opacity: 1; }
     #overlay {
       position: fixed;
       inset: 0;
@@ -97,269 +73,123 @@
 </head>
 <body>
   <div id="hud">
-    <div class="hud-group">
-      <div class="pill">Nivel <span id="levelEl">1</span></div>
-      <div class="pill">Puntos: <span id="score">0/20 (0)</span></div>
-    </div>
+    <div class="pill">Puntos: <span id="score">0</span></div>
     <button id="sensorBtn" type="button">Activar inclinación</button>
   </div>
-
-  <div id="banner">Nivel 2</div>
 
   <canvas id="game"></canvas>
 
   <div id="overlay">
-    <h2 id="overTitle">¡Te caíste del camino!</h2>
-    <p id="finalScore">Nivel 1 · Puntos: 0</p>
+    <h2 id="overTitle">Has muerto</h2>
+    <p id="finalScore">Puntos: 0</p>
     <button id="restartBtn" type="button">Intentar de nuevo</button>
   </div>
 
   <script>
-    var canvas = document.getElementById("game");
-    var ctx = canvas.getContext("2d");
-    var levelEl = document.getElementById("levelEl");
-    var scoreEl = document.getElementById("score");
-    var sensorBtn = document.getElementById("sensorBtn");
-    var bannerEl = document.getElementById("banner");
-    var overlay = document.getElementById("overlay");
-    var overTitleEl = document.getElementById("overTitle");
-    var finalScoreEl = document.getElementById("finalScore");
-    var restartBtn = document.getElementById("restartBtn");
+    const canvas = document.getElementById("game");
+    const ctx = canvas.getContext("2d");
+    const scoreEl = document.getElementById("score");
+    const sensorBtn = document.getElementById("sensorBtn");
+    const overlay = document.getElementById("overlay");
+    const overTitleEl = document.getElementById("overTitle");
+    const finalScoreEl = document.getElementById("finalScore");
+    const restartBtn = document.getElementById("restartBtn");
 
     function resizeCanvas() {
-      var rect = canvas.getBoundingClientRect();
-      var w = Math.round(rect.width) || Math.min(window.innerWidth || 360, 480);
-      var h = Math.round(rect.height) || (window.innerHeight || 720);
-      if (canvas.width !== w || canvas.height !== h) {
-        canvas.width = w;
-        canvas.height = h;
-      }
+      const w = Math.min(window.innerWidth, 480);
+      const h = window.innerHeight;
+      canvas.width = w;
+      canvas.height = h;
     }
     resizeCanvas();
     window.addEventListener("resize", resizeCanvas);
 
-    function getPathWidth() {
-      return Math.min(110, canvas.width * 0.28);
-    }
-
-    var level = 1;
-    var levelCollected = 0;
-    var distance = 0;
-    var bannerTimer = 0;
-
-    function showBanner(text) {
-      bannerEl.textContent = text;
-      bannerEl.classList.add("visible");
-      bannerTimer = 2.2;
-    }
-
-    function getTrackCenterX(s) {
-      var pw = getPathWidth();
-      var maxOffset = Math.max(55, canvas.width * 0.5 - pw * 0.5 - 14);
-
-      if (level === 1) {
-        var wave =
-          0.65 * Math.sin(s * 0.0082) +
-          0.35 * Math.sin(s * 0.0165 + 0.7);
-        return canvas.width / 2 + wave * maxOffset;
-      } else {
-        var period = 420;
-        var phase = (((s + period * 0.25) % period) + period) % period / period;
-        var sawtooth = phase < 0.5 ? (phase * 4 - 1) : (3 - phase * 4);
-        return canvas.width / 2 + sawtooth * maxOffset;
-      }
-    }
-
-    function getPathAtScreenY(screenY) {
-      var s = distance + (player.y - screenY);
-      var centerX = getTrackCenterX(s);
-      var width = getPathWidth();
+    function getPathBounds() {
+      const pathWidth = Math.min(176, canvas.width * 0.44);
+      const centerX = canvas.width / 2;
       return {
-        s: s,
-        centerX: centerX,
-        left: centerX - width / 2,
-        right: centerX + width / 2,
-        width: width
+        left: centerX - pathWidth / 2,
+        right: centerX + pathWidth / 2,
+        width: pathWidth
       };
     }
 
-    var rawAx = 0;
-    var rawAy = 0;
-    var rawAz = 0;
-    var neutralAx = 0;
-    var neutralAy = 0;
-    var calibrated = false;
-    var sensorActive = false;
+    let rawAx = 0;
+    let rawAy = 0;
+    let neutralAx = 0;
+    let neutralAy = 0;
+    let calibrated = false;
+    let sensorActive = false;
 
-    var lastMag = 0;
-    var jumpCooldown = 0;
+    let pointerActive = false;
+    let pointerPos = null;
 
-    var pointerActive = false;
-    var pointerDownTime = 0;
-    var pointerPos = null;
-
-    var player = {
+    const player = {
       x: canvas.width / 2,
-      y: canvas.height * 0.72,
-      r: 13,
+      y: canvas.height * 0.75,
+      r: 14,
       vx: 0,
-      lateralSpeed: 320,
-      maxForwardSpeed: 300,
-      maxBackwardSpeed: 210,
-      scale: 1,
-      z: 0,
-      vz: 0
+      lateralSpeed: 330,
+      maxForwardSpeed: 310,
+      scale: 1
     };
 
-    var targets = [];
-    var hazards = [];
-    var generatedUpToS = 80;
-    var score = 0;
-    var gameOver = false;
-    var falling = false;
-    var lastTime = performance.now();
-
-    function updateHud() {
-      levelEl.textContent = String(level);
-      if (level < 3) {
-        scoreEl.textContent = levelCollected + "/20 (" + score + ")";
-      } else {
-        scoreEl.textContent = String(score);
-      }
-    }
-
-    function ensureEntities() {
-      var targetS = distance + canvas.height * 1.8;
-      var pw = getPathWidth();
-      var margin = 16;
-      var maxLane = Math.max(8, pw / 2 - margin);
-
-      while (generatedUpToS < targetS) {
-        generatedUpToS += 110 + Math.random() * 50;
-        var laneOffset = (Math.random() * 2 - 1) * maxLane;
-        targets.push({
-          s: generatedUpToS,
-          laneOffset: laneOffset,
-          r: 11,
-          collected: false
-        });
-
-        if (level === 3 && Math.random() < 0.55) {
-          var hazardS = generatedUpToS + 55;
-          var w = Math.min(42, pw * 0.42);
-          var h = 15;
-          var maxHazLane = Math.max(6, pw / 2 - w / 2 - 6);
-          var hazOffset = (Math.random() * 2 - 1) * maxHazLane;
-          hazards.push({
-            s: hazardS,
-            laneOffset: hazOffset,
-            w: w,
-            h: h
-          });
-        }
-      }
-    }
-
-    function startLevel(newLevel) {
-      level = newLevel;
-      levelCollected = 0;
-      distance = 0;
-      player.x = getTrackCenterX(0);
-      player.y = canvas.height * 0.72;
-      player.vx = 0;
-      player.z = 0;
-      player.vz = 0;
-      targets = [];
-      hazards = [];
-      generatedUpToS = 80;
-      ensureEntities();
-      updateHud();
-
-      if (newLevel === 2) {
-        showBanner("Nivel 2: Camino en ángulos");
-      } else if (newLevel === 3) {
-        showBanner("Nivel 3: ¡Cuidado con los obstáculos!");
-      }
-    }
-
-    function triggerJump() {
-      if (gameOver || falling) return;
-      if (player.z <= 1 && jumpCooldown <= 0) {
-        player.vz = 340;
-        jumpCooldown = 0.35;
-      }
-    }
+    let trackScroll = 0;
+    let entities = []; // { kind: "target" | "hazard", x, y, r?, w?, h? }
+    let spawnTimer = 0;
+    let score = 0;
+    let gameOver = false;
+    let falling = false;
+    let lastTime = performance.now();
 
     function endRun(title) {
       gameOver = true;
       overTitleEl.textContent = title;
-      finalScoreEl.textContent = "Nivel " + level + " · Puntos totales: " + score;
+      finalScoreEl.textContent = "Puntos: " + score;
       overlay.classList.add("visible");
     }
 
-    function triggerFall() {
-      if (falling) return;
-      falling = true;
-      player.vx = 0;
-    }
-
     function resetGame() {
+      player.x = canvas.width / 2;
+      player.y = canvas.height * 0.75;
+      player.vx = 0;
+      player.scale = 1;
+      trackScroll = 0;
+      entities = [];
+      spawnTimer = 0.25;
       score = 0;
       gameOver = false;
       falling = false;
       calibrated = false;
-      player.scale = 1;
+      scoreEl.textContent = "0";
       overlay.classList.remove("visible");
-      startLevel(1);
       lastTime = performance.now();
     }
 
     restartBtn.addEventListener("click", resetGame);
 
     function handleMotion(e) {
-      var acc = e.accelerationIncludingGravity;
+      const acc = e.accelerationIncludingGravity;
       if (!acc) return;
       rawAx = acc.x || 0;
       rawAy = acc.y || 0;
-      rawAz = acc.z || 0;
 
-      var mag = Math.sqrt(rawAx * rawAx + rawAy * rawAy + rawAz * rawAz);
-
+      // Toma la postura inicial al activar el sensor como punto neutro
       if (!calibrated) {
         neutralAx = rawAx;
         neutralAy = rawAy;
-        lastMag = mag;
         calibrated = true;
-        return;
       }
-
-      var linearAcc = e.acceleration;
-      var linearMag = linearAcc
-        ? Math.sqrt((linearAcc.x || 0) * (linearAcc.x || 0) + (linearAcc.y || 0) * (linearAcc.y || 0) + (linearAcc.z || 0) * (linearAcc.z || 0))
-        : 0;
-
-      if (Math.abs(mag - lastMag) > 6.5 || linearMag > 8.5) {
-        triggerJump();
-      }
-      lastMag = mag;
     }
 
-    function enableSensors() {
+    async function enableSensors() {
       try {
         if (typeof DeviceMotionEvent !== "undefined" && typeof DeviceMotionEvent.requestPermission === "function") {
-          DeviceMotionEvent.requestPermission().then(function (res) {
-            if (res !== "granted") {
-              sensorBtn.textContent = "Permiso denegado";
-              return;
-            }
-            window.addEventListener("devicemotion", handleMotion);
-            calibrated = false;
-            sensorActive = true;
-            sensorBtn.textContent = "Sensor activo";
-          }).catch(function () {
-            sensorBtn.textContent = "Error de sensor";
-          });
-          return;
+          const res = await DeviceMotionEvent.requestPermission();
+          if (res !== "granted") {
+            sensorBtn.textContent = "Permiso denegado";
+            return;
+          }
         }
         window.addEventListener("devicemotion", handleMotion);
         calibrated = false;
@@ -372,48 +202,60 @@
 
     sensorBtn.addEventListener("click", enableSensors);
 
-    canvas.addEventListener("pointerdown", function (e) {
-      var rect = canvas.getBoundingClientRect();
+    // Respaldo táctil: arrastra a los lados y mantén pulsado para avanzar
+    canvas.addEventListener("pointerdown", (e) => {
+      const rect = canvas.getBoundingClientRect();
       pointerActive = true;
-      pointerDownTime = performance.now();
       pointerPos = { x: e.clientX - rect.left, y: e.clientY - rect.top };
     });
-    canvas.addEventListener("pointermove", function (e) {
+    canvas.addEventListener("pointermove", (e) => {
       if (!pointerActive) return;
-      var rect = canvas.getBoundingClientRect();
+      const rect = canvas.getBoundingClientRect();
       pointerPos = { x: e.clientX - rect.left, y: e.clientY - rect.top };
     });
-    window.addEventListener("pointerup", function () {
-      if (pointerActive && performance.now() - pointerDownTime < 180) {
-        triggerJump();
-      }
+    window.addEventListener("pointerup", () => {
       pointerActive = false;
       pointerPos = null;
     });
 
-    function update(dt) {
-      resizeCanvas();
+    function spawnEntityOnPath() {
+      const path = getPathBounds();
+      const margin = 22;
+      const minX = path.left + margin;
+      const maxX = path.right - margin;
+      const isHazard = Math.random() < 0.45;
 
-      if (bannerTimer > 0) {
-        bannerTimer -= dt;
-        if (bannerTimer <= 0) bannerEl.classList.remove("visible");
+      if (isHazard) {
+        const w = 36 + Math.random() * 28;
+        const h = 18;
+        const x = path.left + 8 + Math.random() * Math.max(8, path.width - 16 - w);
+        entities.push({ kind: "hazard", x, y: -24, w, h });
+      } else {
+        const x = minX + Math.random() * Math.max(10, maxX - minX);
+        entities.push({ kind: "target", x, y: -24, r: 13 });
       }
+    }
 
+    function circleRectCollide(cx, cy, cr, rx, ry, rw, rh) {
+      const closestX = Math.max(rx, Math.min(cx, rx + rw));
+      const closestY = Math.max(ry, Math.min(cy, ry + rh));
+      const dx = cx - closestX;
+      const dy = cy - closestY;
+      return (dx * dx + dy * dy) < (cr * cr);
+    }
+
+    function circlesCollide(ax, ay, ar, bx, by, br) {
+      const dx = ax - bx;
+      const dy = ay - by;
+      const distSq = dx * dx + dy * dy;
+      const radSum = ar + br;
+      return distSq <= radSum * radSum;
+    }
+
+    function update(dt) {
       if (gameOver) return;
 
-      if (jumpCooldown > 0) jumpCooldown -= dt;
-
-      if (player.z > 0 || player.vz > 0) {
-        player.z += player.vz * dt;
-        player.vz -= 920 * dt;
-        if (player.z <= 0) {
-          player.z = 0;
-          player.vz = 0;
-        }
-      }
-
-      ensureEntities();
-      var pathAtPlayer = getPathAtScreenY(player.y);
+      const path = getPathBounds();
 
       if (falling) {
         player.scale = Math.max(0, player.scale - dt * 2.4);
@@ -424,216 +266,142 @@
         return;
       }
 
-      var tiltX = 0;
-      var moveFactor = 0;
+      let tiltX = 0;
+      let forwardFactor = 0; // 0 = detenido, >0 = avanza hacia adelante
 
       if (sensorActive && calibrated) {
-        var dxTilt = rawAx - neutralAx;
-        var dyTilt = rawAy - neutralAy;
+        const dxTilt = rawAx - neutralAx;
+        const dyTilt = rawAy - neutralAy;
 
-        if (Math.abs(dxTilt) > 0.65) {
-          tiltX = Math.max(-1, Math.min(1, -dxTilt / 3.8));
+        const deadzoneX = 0.65;
+        if (Math.abs(dxTilt) > deadzoneX) {
+          tiltX = Math.max(-1, Math.min(1, -dxTilt / 4.0));
         }
 
-        var pitch = -dyTilt;
-        if (pitch > 0.75) {
-          moveFactor = Math.min(1, (pitch - 0.75) / 3.8);
-        } else if (pitch < -0.75) {
-          moveFactor = Math.max(-1, (pitch + 0.75) / 3.8);
+        // Al inclinar la parte superior del celular hacia adelante/abajo, dyTilt suele cambiar de signo;
+        // si el avance sale invertido en tu celular, cambia el signo en forwardFactor.
+        const deadzoneForward = 0.7;
+        const rawForward = -dyTilt;
+        if (rawForward > deadzoneForward) {
+          forwardFactor = Math.min(1, (rawForward - deadzoneForward) / 4.0);
         }
       } else if (pointerActive && pointerPos) {
-        var diffX = pointerPos.x - player.x;
-        tiltX = Math.max(-1, Math.min(1, diffX / 70));
-        moveFactor = pointerPos.y < player.y ? 0.85 : -0.75;
+        const diffX = pointerPos.x - player.x;
+        tiltX = Math.max(-1, Math.min(1, diffX / 80));
+        forwardFactor = 0.85;
       }
 
+      // Movimiento lateral
       player.vx = tiltX * player.lateralSpeed;
       player.x += player.vx * dt;
 
-      if (player.x < pathAtPlayer.left || player.x > pathAtPlayer.right) {
-        triggerFall();
+      // Caída si se sale del camino
+      if (player.x < path.left || player.x > path.right) {
+        falling = true;
+        player.vx = 0;
         return;
       }
 
-      var travelSpeed = 0;
-      if (moveFactor > 0) {
-        travelSpeed = moveFactor * (player.maxForwardSpeed + Math.min(120, score * 2.5));
-      } else if (moveFactor < 0) {
-        travelSpeed = moveFactor * player.maxBackwardSpeed;
-      }
+      // Avance solo cuando se inclina hacia adelante
+      const advanceSpeed = forwardFactor * (player.maxForwardSpeed + Math.min(120, score * 3));
 
-      if (Math.abs(travelSpeed) > 1) {
-        distance = Math.max(0, distance + travelSpeed * dt);
-        ensureEntities();
-      }
+      if (advanceSpeed > 1) {
+        trackScroll = (trackScroll + advanceSpeed * dt) % 48;
 
-      var currentPath = getPathAtScreenY(player.y);
-      var playerLane = player.x - currentPath.centerX;
-      var isAirborne = player.z > 14;
-
-      for (var i = 0; i < targets.length; i++) {
-        var t = targets[i];
-        if (t.collected) continue;
-
-        var screenY = player.y - (t.s - distance);
-        if (screenY < -40 || screenY > canvas.height + 40) continue;
-
-        var pRow = getPathAtScreenY(screenY);
-        var worldX = pRow.centerX + t.laneOffset;
-
-        var dx = player.x - worldX;
-        var dy = player.y - screenY;
-        var distSq = dx * dx + dy * dy;
-        var hitR = player.r + t.r;
-
-        if (distSq <= hitR * hitR || (Math.abs(t.s - distance) < 16 && Math.abs(t.laneOffset - playerLane) < hitR)) {
-          t.collected = true;
-          score += 1;
-          levelCollected += 1;
-          updateHud();
-
-          if (level === 1 && levelCollected >= 20) {
-            startLevel(2);
-            return;
-          } else if (level === 2 && levelCollected >= 20) {
-            startLevel(3);
-            return;
-          }
+        spawnTimer -= dt;
+        if (spawnTimer <= 0) {
+          spawnEntityOnPath();
+          spawnTimer = Math.max(0.45, 1.0 - score * 0.008);
         }
-      }
 
-      if (level === 3 && !isAirborne) {
-        for (var j = 0; j < hazards.length; j++) {
-          var h = hazards[j];
-          var hScreenY = player.y - (h.s - distance);
-          if (hScreenY < -30 || hScreenY > canvas.height + 30) continue;
+        for (let i = entities.length - 1; i >= 0; i--) {
+          const ent = entities[i];
+          ent.y += advanceSpeed * dt;
 
-          var hRow = getPathAtScreenY(hScreenY);
-          var hWorldX = hRow.centerX + h.laneOffset;
+          if (ent.kind === "target") {
+            if (circlesCollide(player.x, player.y, player.r, ent.x, ent.y, ent.r)) {
+              score += 1;
+              scoreEl.textContent = score;
+              entities.splice(i, 1);
+              continue;
+            }
+          } else if (ent.kind === "hazard") {
+            if (circleRectCollide(player.x, player.y, player.r * 0.88, ent.x, ent.y, ent.w, ent.h)) {
+              endRun("¡Chocaste con un obstáculo!");
+              return;
+            }
+          }
 
-          var closestX = Math.max(hWorldX - h.w / 2, Math.min(player.x, hWorldX + h.w / 2));
-          var closestY = Math.max(hScreenY - h.h / 2, Math.min(player.y, hScreenY + h.h / 2));
-          var hdx = player.x - closestX;
-          var hdy = player.y - closestY;
-
-          if (hdx * hdx + hdy * hdy < (player.r * 0.85) * (player.r * 0.85)) {
-            endRun("¡Chocaste con un obstáculo!");
-            return;
+          if (ent.y > canvas.height + 40) {
+            entities.splice(i, 1);
           }
         }
       }
     }
 
     function draw() {
-      resizeCanvas();
       ctx.clearRect(0, 0, canvas.width, canvas.height);
 
-      var step = 8;
-      var leftPts = [];
-      var rightPts = [];
+      const path = getPathBounds();
 
-      for (var y = -step; y <= canvas.height + step; y += step) {
-        var p = getPathAtScreenY(y);
-        leftPts.push({ x: p.left, y: y });
-        rightPts.push({ x: p.right, y: y });
-      }
-
+      // Camino
       ctx.fillStyle = "#1e293b";
-      ctx.beginPath();
-      ctx.moveTo(leftPts[0].x, leftPts[0].y);
-      for (var i = 1; i < leftPts.length; i++) {
-        ctx.lineTo(leftPts[i].x, leftPts[i].y);
-      }
-      for (var k = rightPts.length - 1; k >= 0; k--) {
-        ctx.lineTo(rightPts[k].x, rightPts[k].y);
-      }
-      ctx.closePath();
-      ctx.fill();
+      ctx.fillRect(path.left, 0, path.width, canvas.height);
 
+      // Líneas del camino que avanzan con el movimiento hacia adelante
       ctx.strokeStyle = "rgba(148, 163, 184, 0.22)";
       ctx.lineWidth = 2;
-      var rungStep = 48;
-      var firstRung = Math.floor((distance - 120) / rungStep) * rungStep;
-      for (var s = firstRung; s < distance + canvas.height + 120; s += rungStep) {
-        var sy = player.y - (s - distance);
-        if (sy < -20 || sy > canvas.height + 20) continue;
-        var pRow = getPathAtScreenY(sy);
+      for (let y = -48 + trackScroll; y < canvas.height + 48; y += 48) {
         ctx.beginPath();
-        ctx.moveTo(pRow.left + 6, sy);
-        ctx.lineTo(pRow.right - 6, sy);
+        ctx.moveTo(path.left + 8, y);
+        ctx.lineTo(path.right - 8, y);
         ctx.stroke();
       }
 
+      // Bordes del camino
       ctx.strokeStyle = "#f59e0b";
       ctx.lineWidth = 4;
-
       ctx.beginPath();
-      ctx.moveTo(leftPts[0].x, leftPts[0].y);
-      for (var m = 1; m < leftPts.length; m++) ctx.lineTo(leftPts[m].x, leftPts[m].y);
+      ctx.moveTo(path.left, 0);
+      ctx.lineTo(path.left, canvas.height);
+      ctx.moveTo(path.right, 0);
+      ctx.lineTo(path.right, canvas.height);
       ctx.stroke();
 
-      ctx.beginPath();
-      ctx.moveTo(rightPts[0].x, rightPts[0].y);
-      for (var n = 1; n < rightPts.length; n++) ctx.lineTo(rightPts[n].x, rightPts[n].y);
-      ctx.stroke();
-
-      if (level === 3) {
-        ctx.fillStyle = "#ef4444";
-        for (var hIdx = 0; hIdx < hazards.length; hIdx++) {
-          var h = hazards[hIdx];
-          var hSy = player.y - (h.s - distance);
-          if (hSy < -30 || hSy > canvas.height + 30) continue;
-          var hRow = getPathAtScreenY(hSy);
-          var hWorldX = hRow.centerX + h.laneOffset;
-          ctx.fillRect(hWorldX - h.w / 2, hSy - h.h / 2, h.w, h.h);
+      // Objetivos verdes y obstáculos rojos
+      for (const ent of entities) {
+        if (ent.kind === "target") {
+          ctx.fillStyle = "#22c55e";
+          ctx.beginPath();
+          ctx.arc(ent.x, ent.y, ent.r, 0, Math.PI * 2);
+          ctx.fill();
+        } else if (ent.kind === "hazard") {
+          ctx.fillStyle = "#ef4444";
+          ctx.beginPath();
+          ctx.roundRect(ent.x, ent.y, ent.w, ent.h, 5);
+          ctx.fill();
         }
       }
 
-      for (var tIdx = 0; tIdx < targets.length; tIdx++) {
-        var t = targets[tIdx];
-        if (t.collected) continue;
-        var tSy = player.y - (t.s - distance);
-        if (tSy < -40 || tSy > canvas.height + 40) continue;
-        var tRow = getPathAtScreenY(tSy);
-        var tWorldX = tRow.centerX + t.laneOffset;
-
-        ctx.fillStyle = "#22c55e";
-        ctx.beginPath();
-        ctx.arc(tWorldX, tSy, t.r, 0, Math.PI * 2);
-        ctx.fill();
-      }
-
-      var jumpScale = 1 + Math.min(0.45, player.z * 0.008);
+      // Jugador
       ctx.save();
       ctx.translate(player.x, player.y);
       ctx.scale(player.scale, player.scale);
-
-      ctx.fillStyle = "rgba(0, 0, 0, 0.35)";
-      ctx.beginPath();
-      ctx.ellipse(0, 4, player.r * 0.95, player.r * 0.55, 0, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.translate(0, -player.z * 0.45);
-      ctx.scale(jumpScale, jumpScale);
       ctx.fillStyle = "#38bdf8";
       ctx.beginPath();
       ctx.arc(0, 0, player.r, 0, Math.PI * 2);
       ctx.fill();
-
       ctx.restore();
     }
 
     function loop(now) {
-      var dt = Math.min(0.05, (now - lastTime) / 1000);
+      const dt = Math.min(0.05, (now - lastTime) / 1000);
       lastTime = now;
       update(dt);
       draw();
       requestAnimationFrame(loop);
     }
 
-    updateHud();
-    ensureEntities();
-    draw();
     requestAnimationFrame(loop);
   </script>
 </body>
