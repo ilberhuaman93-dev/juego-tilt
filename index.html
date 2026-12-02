@@ -6,15 +6,12 @@
   <title>Camino Tilt - 3 Niveles</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; touch-action: none; }
-    body {
+    html, body {
+      width: 100%;
+      height: 100%;
       background: #090d16;
       color: #f8fafc;
       font-family: system-ui, -apple-system, sans-serif;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      min-height: 100vh;
       overflow: hidden;
     }
     #hud {
@@ -57,6 +54,10 @@
     button:active { transform: scale(0.97); }
     canvas {
       display: block;
+      width: 100%;
+      max-width: 480px;
+      height: 100%;
+      margin: 0 auto;
       background: #090d16;
       box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
     }
@@ -98,12 +99,12 @@
   <div id="hud">
     <div class="hud-group">
       <div class="pill">Nivel <span id="levelEl">1</span></div>
-      <div class="pill">Puntos: <span id="score">0</span></div>
+      <div class="pill">Puntos: <span id="score">0/20 (0)</span></div>
     </div>
     <button id="sensorBtn" type="button">Activar inclinación</button>
   </div>
 
-  <div id="banner">¡Nivel 2!</div>
+  <div id="banner">Nivel 2</div>
 
   <canvas id="game"></canvas>
 
@@ -114,22 +115,25 @@
   </div>
 
   <script>
-    const canvas = document.getElementById("game");
-    const ctx = canvas.getContext("2d");
-    const levelEl = document.getElementById("levelEl");
-    const scoreEl = document.getElementById("score");
-    const sensorBtn = document.getElementById("sensorBtn");
-    const bannerEl = document.getElementById("banner");
-    const overlay = document.getElementById("overlay");
-    const overTitleEl = document.getElementById("overTitle");
-    const finalScoreEl = document.getElementById("finalScore");
-    const restartBtn = document.getElementById("restartBtn");
+    var canvas = document.getElementById("game");
+    var ctx = canvas.getContext("2d");
+    var levelEl = document.getElementById("levelEl");
+    var scoreEl = document.getElementById("score");
+    var sensorBtn = document.getElementById("sensorBtn");
+    var bannerEl = document.getElementById("banner");
+    var overlay = document.getElementById("overlay");
+    var overTitleEl = document.getElementById("overTitle");
+    var finalScoreEl = document.getElementById("finalScore");
+    var restartBtn = document.getElementById("restartBtn");
 
     function resizeCanvas() {
-      const w = Math.min(window.innerWidth, 480);
-      const h = window.innerHeight;
-      canvas.width = w;
-      canvas.height = h;
+      var rect = canvas.getBoundingClientRect();
+      var w = Math.round(rect.width) || Math.min(window.innerWidth || 360, 480);
+      var h = Math.round(rect.height) || (window.innerHeight || 720);
+      if (canvas.width !== w || canvas.height !== h) {
+        canvas.width = w;
+        canvas.height = h;
+      }
     }
     resizeCanvas();
     window.addEventListener("resize", resizeCanvas);
@@ -138,10 +142,10 @@
       return Math.min(110, canvas.width * 0.28);
     }
 
-    let level = 1;
-    let levelCollected = 0; // Recompensas recolectadas en el nivel actual
-    let distance = 0;
-    let bannerTimer = 0;
+    var level = 1;
+    var levelCollected = 0;
+    var distance = 0;
+    var bannerTimer = 0;
 
     function showBanner(text) {
       bannerEl.textContent = text;
@@ -149,56 +153,52 @@
       bannerTimer = 2.2;
     }
 
-    // Nivel 1: curvas pronunciadas
-    // Niveles 2 y 3: ángulos rectos/zig-zag tipo serrucho
     function getTrackCenterX(s) {
-      const pw = getPathWidth();
-      const maxOffset = Math.max(55, canvas.width * 0.5 - pw * 0.5 - 14);
+      var pw = getPathWidth();
+      var maxOffset = Math.max(55, canvas.width * 0.5 - pw * 0.5 - 14);
 
       if (level === 1) {
-        const wave =
+        var wave =
           0.65 * Math.sin(s * 0.0082) +
           0.35 * Math.sin(s * 0.0165 + 0.7);
         return canvas.width / 2 + wave * maxOffset;
       } else {
-        // Onda triangular para giros en ángulos agudos tipo serrucho
-        const period = 420;
-        const phase = (((s + period * 0.25) % period) + period) % period / period; // 0..1
-        const sawtooth = phase < 0.5 ? (phase * 4 - 1) : (3 - phase * 4); // -1..1 lineal por tramos
+        var period = 420;
+        var phase = (((s + period * 0.25) % period) + period) % period / period;
+        var sawtooth = phase < 0.5 ? (phase * 4 - 1) : (3 - phase * 4);
         return canvas.width / 2 + sawtooth * maxOffset;
       }
     }
 
     function getPathAtScreenY(screenY) {
-      const s = distance + (player.y - screenY);
-      const centerX = getTrackCenterX(s);
-      const width = getPathWidth();
+      var s = distance + (player.y - screenY);
+      var centerX = getTrackCenterX(s);
+      var width = getPathWidth();
       return {
-        s,
-        centerX,
+        s: s,
+        centerX: centerX,
         left: centerX - width / 2,
         right: centerX + width / 2,
-        width
+        width: width
       };
     }
 
-    let rawAx = 0;
-    let rawAy = 0;
-    let rawAz = 0;
-    let neutralAx = 0;
-    let neutralAy = 0;
-    let calibrated = false;
-    let sensorActive = false;
+    var rawAx = 0;
+    var rawAy = 0;
+    var rawAz = 0;
+    var neutralAx = 0;
+    var neutralAy = 0;
+    var calibrated = false;
+    var sensorActive = false;
 
-    // Detección de sacudida para saltar
-    let lastMag = 0;
-    let jumpCooldown = 0;
+    var lastMag = 0;
+    var jumpCooldown = 0;
 
-    let pointerActive = false;
-    let pointerDownTime = 0;
-    let pointerPos = null;
+    var pointerActive = false;
+    var pointerDownTime = 0;
+    var pointerPos = null;
 
-    const player = {
+    var player = {
       x: canvas.width / 2,
       y: canvas.height * 0.72,
       r: 13,
@@ -211,47 +211,50 @@
       vz: 0
     };
 
-    let targets = [];
-    let hazards = [];
-    let generatedUpToS = 80;
-    let score = 0;
-    let gameOver = false;
-    let falling = false;
-    let lastTime = performance.now();
+    var targets = [];
+    var hazards = [];
+    var generatedUpToS = 80;
+    var score = 0;
+    var gameOver = false;
+    var falling = false;
+    var lastTime = performance.now();
 
     function updateHud() {
-      levelEl.textContent = level;
-      scoreEl.textContent = level < 3 ? `${levelCollected}/20 (${score})` : `${score}`;
+      levelEl.textContent = String(level);
+      if (level < 3) {
+        scoreEl.textContent = levelCollected + "/20 (" + score + ")";
+      } else {
+        scoreEl.textContent = String(score);
+      }
     }
 
     function ensureEntities() {
-      const targetS = distance + canvas.height * 1.8;
-      const pw = getPathWidth();
-      const margin = 16;
-      const maxLane = Math.max(8, pw / 2 - margin);
+      var targetS = distance + canvas.height * 1.8;
+      var pw = getPathWidth();
+      var margin = 16;
+      var maxLane = Math.max(8, pw / 2 - margin);
 
       while (generatedUpToS < targetS) {
         generatedUpToS += 110 + Math.random() * 50;
-        const laneOffset = (Math.random() * 2 - 1) * maxLane;
+        var laneOffset = (Math.random() * 2 - 1) * maxLane;
         targets.push({
           s: generatedUpToS,
-          laneOffset,
+          laneOffset: laneOffset,
           r: 11,
           collected: false
         });
 
-        // En el Nivel 3 también aparecen obstáculos en la pista
         if (level === 3 && Math.random() < 0.55) {
-          const hazardS = generatedUpToS + 55;
-          const w = Math.min(42, pw * 0.42);
-          const h = 15;
-          const maxHazLane = Math.max(6, pw / 2 - w / 2 - 6);
-          const hazOffset = (Math.random() * 2 - 1) * maxHazLane;
+          var hazardS = generatedUpToS + 55;
+          var w = Math.min(42, pw * 0.42);
+          var h = 15;
+          var maxHazLane = Math.max(6, pw / 2 - w / 2 - 6);
+          var hazOffset = (Math.random() * 2 - 1) * maxHazLane;
           hazards.push({
             s: hazardS,
             laneOffset: hazOffset,
-            w,
-            h
+            w: w,
+            h: h
           });
         }
       }
@@ -290,7 +293,7 @@
     function endRun(title) {
       gameOver = true;
       overTitleEl.textContent = title;
-      finalScoreEl.textContent = `Nivel ${level} · Puntos totales: ${score}`;
+      finalScoreEl.textContent = "Nivel " + level + " · Puntos totales: " + score;
       overlay.classList.add("visible");
     }
 
@@ -314,13 +317,13 @@
     restartBtn.addEventListener("click", resetGame);
 
     function handleMotion(e) {
-      const acc = e.accelerationIncludingGravity;
+      var acc = e.accelerationIncludingGravity;
       if (!acc) return;
       rawAx = acc.x || 0;
       rawAy = acc.y || 0;
       rawAz = acc.z || 0;
 
-      const mag = Math.hypot(rawAx, rawAy, rawAz);
+      var mag = Math.sqrt(rawAx * rawAx + rawAy * rawAy + rawAz * rawAz);
 
       if (!calibrated) {
         neutralAx = rawAx;
@@ -330,10 +333,9 @@
         return;
       }
 
-      // Detecta sacudida rápida del celular para saltar
-      const linearAcc = e.acceleration;
-      const linearMag = linearAcc
-        ? Math.hypot(linearAcc.x || 0, linearAcc.y || 0, linearAcc.z || 0)
+      var linearAcc = e.acceleration;
+      var linearMag = linearAcc
+        ? Math.sqrt((linearAcc.x || 0) * (linearAcc.x || 0) + (linearAcc.y || 0) * (linearAcc.y || 0) + (linearAcc.z || 0) * (linearAcc.z || 0))
         : 0;
 
       if (Math.abs(mag - lastMag) > 6.5 || linearMag > 8.5) {
@@ -342,14 +344,22 @@
       lastMag = mag;
     }
 
-    async function enableSensors() {
+    function enableSensors() {
       try {
         if (typeof DeviceMotionEvent !== "undefined" && typeof DeviceMotionEvent.requestPermission === "function") {
-          const res = await DeviceMotionEvent.requestPermission();
-          if (res !== "granted") {
-            sensorBtn.textContent = "Permiso denegado";
-            return;
-          }
+          DeviceMotionEvent.requestPermission().then(function (res) {
+            if (res !== "granted") {
+              sensorBtn.textContent = "Permiso denegado";
+              return;
+            }
+            window.addEventListener("devicemotion", handleMotion);
+            calibrated = false;
+            sensorActive = true;
+            sensorBtn.textContent = "Sensor activo";
+          }).catch(function () {
+            sensorBtn.textContent = "Error de sensor";
+          });
+          return;
         }
         window.addEventListener("devicemotion", handleMotion);
         calibrated = false;
@@ -362,19 +372,18 @@
 
     sensorBtn.addEventListener("click", enableSensors);
 
-    // Respaldo táctil: arrastra para moverte y toque rápido para saltar
-    canvas.addEventListener("pointerdown", (e) => {
-      const rect = canvas.getBoundingClientRect();
+    canvas.addEventListener("pointerdown", function (e) {
+      var rect = canvas.getBoundingClientRect();
       pointerActive = true;
       pointerDownTime = performance.now();
       pointerPos = { x: e.clientX - rect.left, y: e.clientY - rect.top };
     });
-    canvas.addEventListener("pointermove", (e) => {
+    canvas.addEventListener("pointermove", function (e) {
       if (!pointerActive) return;
-      const rect = canvas.getBoundingClientRect();
+      var rect = canvas.getBoundingClientRect();
       pointerPos = { x: e.clientX - rect.left, y: e.clientY - rect.top };
     });
-    window.addEventListener("pointerup", () => {
+    window.addEventListener("pointerup", function () {
       if (pointerActive && performance.now() - pointerDownTime < 180) {
         triggerJump();
       }
@@ -383,6 +392,8 @@
     });
 
     function update(dt) {
+      resizeCanvas();
+
       if (bannerTimer > 0) {
         bannerTimer -= dt;
         if (bannerTimer <= 0) bannerEl.classList.remove("visible");
@@ -402,7 +413,7 @@
       }
 
       ensureEntities();
-      const pathAtPlayer = getPathAtScreenY(player.y);
+      var pathAtPlayer = getPathAtScreenY(player.y);
 
       if (falling) {
         player.scale = Math.max(0, player.scale - dt * 2.4);
@@ -413,25 +424,25 @@
         return;
       }
 
-      let tiltX = 0;
-      let moveFactor = 0;
+      var tiltX = 0;
+      var moveFactor = 0;
 
       if (sensorActive && calibrated) {
-        const dxTilt = rawAx - neutralAx;
-        const dyTilt = rawAy - neutralAy;
+        var dxTilt = rawAx - neutralAx;
+        var dyTilt = rawAy - neutralAy;
 
         if (Math.abs(dxTilt) > 0.65) {
           tiltX = Math.max(-1, Math.min(1, -dxTilt / 3.8));
         }
 
-        const pitch = -dyTilt;
+        var pitch = -dyTilt;
         if (pitch > 0.75) {
           moveFactor = Math.min(1, (pitch - 0.75) / 3.8);
         } else if (pitch < -0.75) {
           moveFactor = Math.max(-1, (pitch + 0.75) / 3.8);
         }
       } else if (pointerActive && pointerPos) {
-        const diffX = pointerPos.x - player.x;
+        var diffX = pointerPos.x - player.x;
         tiltX = Math.max(-1, Math.min(1, diffX / 70));
         moveFactor = pointerPos.y < player.y ? 0.85 : -0.75;
       }
@@ -444,6 +455,186 @@
         return;
       }
 
-      let travelSpeed = 0;
+      var travelSpeed = 0;
       if (moveFactor > 0) {
-        travelSpeed = moveFactor * (player.maxForwardSpeed + Math.min(
+        travelSpeed = moveFactor * (player.maxForwardSpeed + Math.min(120, score * 2.5));
+      } else if (moveFactor < 0) {
+        travelSpeed = moveFactor * player.maxBackwardSpeed;
+      }
+
+      if (Math.abs(travelSpeed) > 1) {
+        distance = Math.max(0, distance + travelSpeed * dt);
+        ensureEntities();
+      }
+
+      var currentPath = getPathAtScreenY(player.y);
+      var playerLane = player.x - currentPath.centerX;
+      var isAirborne = player.z > 14;
+
+      for (var i = 0; i < targets.length; i++) {
+        var t = targets[i];
+        if (t.collected) continue;
+
+        var screenY = player.y - (t.s - distance);
+        if (screenY < -40 || screenY > canvas.height + 40) continue;
+
+        var pRow = getPathAtScreenY(screenY);
+        var worldX = pRow.centerX + t.laneOffset;
+
+        var dx = player.x - worldX;
+        var dy = player.y - screenY;
+        var distSq = dx * dx + dy * dy;
+        var hitR = player.r + t.r;
+
+        if (distSq <= hitR * hitR || (Math.abs(t.s - distance) < 16 && Math.abs(t.laneOffset - playerLane) < hitR)) {
+          t.collected = true;
+          score += 1;
+          levelCollected += 1;
+          updateHud();
+
+          if (level === 1 && levelCollected >= 20) {
+            startLevel(2);
+            return;
+          } else if (level === 2 && levelCollected >= 20) {
+            startLevel(3);
+            return;
+          }
+        }
+      }
+
+      if (level === 3 && !isAirborne) {
+        for (var j = 0; j < hazards.length; j++) {
+          var h = hazards[j];
+          var hScreenY = player.y - (h.s - distance);
+          if (hScreenY < -30 || hScreenY > canvas.height + 30) continue;
+
+          var hRow = getPathAtScreenY(hScreenY);
+          var hWorldX = hRow.centerX + h.laneOffset;
+
+          var closestX = Math.max(hWorldX - h.w / 2, Math.min(player.x, hWorldX + h.w / 2));
+          var closestY = Math.max(hScreenY - h.h / 2, Math.min(player.y, hScreenY + h.h / 2));
+          var hdx = player.x - closestX;
+          var hdy = player.y - closestY;
+
+          if (hdx * hdx + hdy * hdy < (player.r * 0.85) * (player.r * 0.85)) {
+            endRun("¡Chocaste con un obstáculo!");
+            return;
+          }
+        }
+      }
+    }
+
+    function draw() {
+      resizeCanvas();
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+      var step = 8;
+      var leftPts = [];
+      var rightPts = [];
+
+      for (var y = -step; y <= canvas.height + step; y += step) {
+        var p = getPathAtScreenY(y);
+        leftPts.push({ x: p.left, y: y });
+        rightPts.push({ x: p.right, y: y });
+      }
+
+      ctx.fillStyle = "#1e293b";
+      ctx.beginPath();
+      ctx.moveTo(leftPts[0].x, leftPts[0].y);
+      for (var i = 1; i < leftPts.length; i++) {
+        ctx.lineTo(leftPts[i].x, leftPts[i].y);
+      }
+      for (var k = rightPts.length - 1; k >= 0; k--) {
+        ctx.lineTo(rightPts[k].x, rightPts[k].y);
+      }
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.strokeStyle = "rgba(148, 163, 184, 0.22)";
+      ctx.lineWidth = 2;
+      var rungStep = 48;
+      var firstRung = Math.floor((distance - 120) / rungStep) * rungStep;
+      for (var s = firstRung; s < distance + canvas.height + 120; s += rungStep) {
+        var sy = player.y - (s - distance);
+        if (sy < -20 || sy > canvas.height + 20) continue;
+        var pRow = getPathAtScreenY(sy);
+        ctx.beginPath();
+        ctx.moveTo(pRow.left + 6, sy);
+        ctx.lineTo(pRow.right - 6, sy);
+        ctx.stroke();
+      }
+
+      ctx.strokeStyle = "#f59e0b";
+      ctx.lineWidth = 4;
+
+      ctx.beginPath();
+      ctx.moveTo(leftPts[0].x, leftPts[0].y);
+      for (var m = 1; m < leftPts.length; m++) ctx.lineTo(leftPts[m].x, leftPts[m].y);
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.moveTo(rightPts[0].x, rightPts[0].y);
+      for (var n = 1; n < rightPts.length; n++) ctx.lineTo(rightPts[n].x, rightPts[n].y);
+      ctx.stroke();
+
+      if (level === 3) {
+        ctx.fillStyle = "#ef4444";
+        for (var hIdx = 0; hIdx < hazards.length; hIdx++) {
+          var h = hazards[hIdx];
+          var hSy = player.y - (h.s - distance);
+          if (hSy < -30 || hSy > canvas.height + 30) continue;
+          var hRow = getPathAtScreenY(hSy);
+          var hWorldX = hRow.centerX + h.laneOffset;
+          ctx.fillRect(hWorldX - h.w / 2, hSy - h.h / 2, h.w, h.h);
+        }
+      }
+
+      for (var tIdx = 0; tIdx < targets.length; tIdx++) {
+        var t = targets[tIdx];
+        if (t.collected) continue;
+        var tSy = player.y - (t.s - distance);
+        if (tSy < -40 || tSy > canvas.height + 40) continue;
+        var tRow = getPathAtScreenY(tSy);
+        var tWorldX = tRow.centerX + t.laneOffset;
+
+        ctx.fillStyle = "#22c55e";
+        ctx.beginPath();
+        ctx.arc(tWorldX, tSy, t.r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      var jumpScale = 1 + Math.min(0.45, player.z * 0.008);
+      ctx.save();
+      ctx.translate(player.x, player.y);
+      ctx.scale(player.scale, player.scale);
+
+      ctx.fillStyle = "rgba(0, 0, 0, 0.35)";
+      ctx.beginPath();
+      ctx.ellipse(0, 4, player.r * 0.95, player.r * 0.55, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.translate(0, -player.z * 0.45);
+      ctx.scale(jumpScale, jumpScale);
+      ctx.fillStyle = "#38bdf8";
+      ctx.beginPath();
+      ctx.arc(0, 0, player.r, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.restore();
+    }
+
+    function loop(now) {
+      var dt = Math.min(0.05, (now - lastTime) / 1000);
+      lastTime = now;
+      update(dt);
+      draw();
+      requestAnimationFrame(loop);
+    }
+
+    updateHud();
+    ensureEntities();
+    draw();
+    requestAnimationFrame(loop);
+  </script>
+</body>
+</html>
