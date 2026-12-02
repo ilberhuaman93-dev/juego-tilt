@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>Prototipo Tilt Android</title>
+  <title>Dirigirse a Objetivos - Tilt</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; touch-action: none; }
     body {
@@ -30,7 +30,7 @@
       pointer-events: none;
     }
     .pill {
-      background: rgba(15, 23, 42, 0.8);
+      background: rgba(15, 23, 42, 0.85);
       border: 1px solid rgba(148, 163, 184, 0.25);
       padding: 8px 14px;
       border-radius: 999px;
@@ -55,44 +55,21 @@
       background: #1e293b;
       box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
     }
-    #overlay {
-      position: fixed;
-      inset: 0;
-      background: rgba(15, 23, 42, 0.82);
-      display: none;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      gap: 14px;
-      z-index: 20;
-      text-align: center;
-      padding: 20px;
-    }
-    #overlay.visible { display: flex; }
   </style>
 </head>
 <body>
   <div id="hud">
-    <div class="pill">Puntos: <span id="score">0</span></div>
+    <div class="pill">Capturados: <span id="score">0</span></div>
     <button id="sensorBtn" type="button">Activar inclinación</button>
   </div>
 
   <canvas id="game"></canvas>
-
-  <div id="overlay">
-    <h2 id="overTitle">Fin de la partida</h2>
-    <p id="finalScore">Puntos: 0</p>
-    <button id="restartBtn" type="button">Jugar de nuevo</button>
-  </div>
 
   <script>
     const canvas = document.getElementById("game");
     const ctx = canvas.getContext("2d");
     const scoreEl = document.getElementById("score");
     const sensorBtn = document.getElementById("sensorBtn");
-    const overlay = document.getElementById("overlay");
-    const finalScoreEl = document.getElementById("finalScore");
-    const restartBtn = document.getElementById("restartBtn");
 
     function resizeCanvas() {
       const w = Math.min(window.innerWidth, 480);
@@ -103,52 +80,50 @@
     resizeCanvas();
     window.addEventListener("resize", resizeCanvas);
 
-    let tiltX = 0; // -1 a 1 aprox.
+    let tiltX = 0;
     let tiltY = 0;
     let sensorActive = false;
-    let pointerTargetX = null;
+    let pointerTarget = null;
 
     const player = {
       x: canvas.width / 2,
-      y: canvas.height * 0.8,
+      y: canvas.height / 2,
       r: 20,
       vx: 0,
       vy: 0,
-      speed: 420
+      speed: 440
     };
 
-    let obstacles = [];
-    let spawnTimer = 0;
+    let targets = [];
     let score = 0;
-    let gameOver = false;
     let lastTime = performance.now();
 
-    function resetGame() {
-      player.x = canvas.width / 2;
-      player.y = canvas.height * 0.8;
-      player.vx = 0;
-      player.vy = 0;
-      obstacles = [];
-      spawnTimer = 0;
-      score = 0;
-      gameOver = false;
-      scoreEl.textContent = "0";
-      overlay.classList.remove("visible");
-      lastTime = performance.now();
+    function createTarget() {
+      const r = 16;
+      const margin = 48;
+      const topSafe = 72;
+      const x = margin + Math.random() * Math.max(20, canvas.width - margin * 2);
+      const y = topSafe + Math.random() * Math.max(20, canvas.height - topSafe - margin);
+      return { x, y, r };
     }
 
-    restartBtn.addEventListener("click", resetGame);
+    function initTargets(count = 3) {
+      targets = [];
+      for (let i = 0; i < count; i++) {
+        targets.push(createTarget());
+      }
+    }
+    initTargets(3);
 
     function handleMotion(e) {
-      // accelerationIncludingGravity incluye la gravedad (~9.8 m/s^2)
       const acc = e.accelerationIncludingGravity;
       if (!acc) return;
       const ax = acc.x || 0;
       const ay = acc.y || 0;
 
-      // Normaliza inclinación lateral (X) y frontal (Y)
-      tiltX = Math.max(-1, Math.min(1, -ax / 5));
-      tiltY = Math.max(-1, Math.min(1, ay / 6));
+      // Inclinar a la izquierda/derecha mueve en X; inclinar adelante/atrás mueve en Y
+      tiltX = Math.max(-1, Math.min(1, -ax / 4.5));
+      tiltY = Math.max(-1, Math.min(1, ay / 4.5));
     }
 
     async function enableSensors() {
@@ -170,52 +145,46 @@
 
     sensorBtn.addEventListener("click", enableSensors);
 
-    // Respaldo táctil / puntero para probar rápido en pantalla
+    // Respaldo táctil para dirigir hacia donde toques o arrastres
     canvas.addEventListener("pointerdown", (e) => {
       const rect = canvas.getBoundingClientRect();
-      pointerTargetX = e.clientX - rect.left;
+      pointerTarget = { x: e.clientX - rect.left, y: e.clientY - rect.top };
     });
     canvas.addEventListener("pointermove", (e) => {
-      if (pointerTargetX === null) return;
+      if (!pointerTarget) return;
       const rect = canvas.getBoundingClientRect();
-      pointerTargetX = e.clientX - rect.left;
+      pointerTarget = { x: e.clientX - rect.left, y: e.clientY - rect.top };
     });
     window.addEventListener("pointerup", () => {
-      pointerTargetX = null;
+      pointerTarget = null;
     });
 
-    function spawnObstacle() {
-      const width = 45 + Math.random() * 55;
-      const height = 22;
-      const x = Math.random() * Math.max(10, canvas.width - width);
-      const speed = 180 + Math.min(340, score * 8) + Math.random() * 90;
-      obstacles.push({ x, y: -height, width, height, speed });
-    }
-
-    function circleRectCollide(cx, cy, cr, rx, ry, rw, rh) {
-      const closestX = Math.max(rx, Math.min(cx, rx + rw));
-      const closestY = Math.max(ry, Math.min(cy, ry + rh));
-      const dx = cx - closestX;
-      const dy = cy - closestY;
-      return (dx * dx + dy * dy) < (cr * cr);
+    function circlesCollide(ax, ay, ar, bx, by, br) {
+      const dx = ax - bx;
+      const dy = ay - by;
+      const distSq = dx * dx + dy * dy;
+      const radSum = ar + br;
+      return distSq <= radSum * radSum;
     }
 
     function update(dt) {
-      if (gameOver) return;
-
-      score += dt * 10;
-      scoreEl.textContent = Math.floor(score);
-
-      if (pointerTargetX !== null) {
-        const diff = pointerTargetX - player.x;
-        player.vx = Math.max(-player.speed, Math.min(player.speed, diff * 8));
-        player.vy = 0;
+      if (pointerTarget) {
+        const dx = pointerTarget.x - player.x;
+        const dy = pointerTarget.y - player.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist > 4) {
+          player.vx = (dx / dist) * player.speed;
+          player.vy = (dy / dist) * player.speed;
+        } else {
+          player.vx = 0;
+          player.vy = 0;
+        }
       } else if (sensorActive) {
         const deadzone = 0.08;
         const mx = Math.abs(tiltX) > deadzone ? tiltX : 0;
         const my = Math.abs(tiltY) > deadzone ? tiltY : 0;
         player.vx = mx * player.speed;
-        player.vy = my * (player.speed * 0.55);
+        player.vy = my * player.speed;
       } else {
         player.vx *= 0.85;
         player.vy *= 0.85;
@@ -224,29 +193,16 @@
       player.x += player.vx * dt;
       player.y += player.vy * dt;
 
-      // Límites de pantalla
+      // Límites dentro de toda el área jugable
       player.x = Math.max(player.r, Math.min(canvas.width - player.r, player.x));
-      player.y = Math.max(canvas.height * 0.25, Math.min(canvas.height - player.r, player.y));
+      player.y = Math.max(64 + player.r, Math.min(canvas.height - player.r, player.y));
 
-      spawnTimer -= dt;
-      if (spawnTimer <= 0) {
-        spawnObstacle();
-        spawnTimer = Math.max(0.32, 0.95 - score * 0.012);
-      }
-
-      for (let i = obstacles.length - 1; i >= 0; i--) {
-        const ob = obstacles[i];
-        ob.y += ob.speed * dt;
-
-        if (circleRectCollide(player.x, player.y, player.r, ob.x, ob.y, ob.width, ob.height)) {
-          gameOver = true;
-          finalScoreEl.textContent = "Puntos: " + Math.floor(score);
-          overlay.classList.add("visible");
-          break;
-        }
-
-        if (ob.y > canvas.height + ob.height) {
-          obstacles.splice(i, 1);
+      for (let i = targets.length - 1; i >= 0; i--) {
+        const t = targets[i];
+        if (circlesCollide(player.x, player.y, player.r, t.x, t.y, t.r)) {
+          score += 1;
+          scoreEl.textContent = score;
+          targets[i] = createTarget();
         }
       }
     }
@@ -254,15 +210,15 @@
     function draw() {
       ctx.clearRect(0, 0, canvas.width, canvas.height);
 
-      // Obstáculos
-      ctx.fillStyle = "#ef4444";
-      for (const ob of obstacles) {
+      // Objetivos (esferas verdes)
+      for (const t of targets) {
+        ctx.fillStyle = "#22c55e";
         ctx.beginPath();
-        ctx.roundRect(ob.x, ob.y, ob.width, ob.height, 6);
+        ctx.arc(t.x, t.y, t.r, 0, Math.PI * 2);
         ctx.fill();
       }
 
-      // Jugador
+      // Jugador (esfera azul)
       ctx.fillStyle = "#38bdf8";
       ctx.beginPath();
       ctx.arc(player.x, player.y, player.r, 0, Math.PI * 2);
