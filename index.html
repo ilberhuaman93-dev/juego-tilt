@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>Camino Tilt - Avance y Obstáculos</title>
+  <title>Camino Curvo Tilt - Salto</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; touch-action: none; }
     body {
@@ -104,10 +104,24 @@
     resizeCanvas();
     window.addEventListener("resize", resizeCanvas);
 
-    function getPathBounds() {
-      const pathWidth = Math.min(176, canvas.width * 0.44);
-      const centerX = canvas.width / 2;
+    // Distancia recorrida a lo largo del camino (en píxeles)
+    let distance = 0;
+    const pathWidth = Math.min(168, canvas.width * 0.42);
+
+    // Devuelve el centro X del camino en una posición relativa al jugador (screenY)
+    function getCurveOffset(distValue) {
+      return (
+        Math.sin(distValue * 0.0042) * 58 +
+        Math.sin(distValue * 0.0095 + 1.2) * 26
+      );
+    }
+
+    function getPathAtScreenY(screenY) {
+      // screenY menor está más arriba (más adelante en el camino)
+      const deltaFromPlayer = player.y - screenY;
+      const centerX = canvas.width / 2 + getCurveOffset(distance + deltaFromPlayer);
       return {
+        centerX,
         left: centerX - pathWidth / 2,
         right: centerX + pathWidth / 2,
         width: pathWidth
@@ -121,26 +135,41 @@
     let calibrated = false;
     let sensorActive = false;
 
+    // Detección de sacudida rápida hacia arriba
+    let lastAy = 0;
+    let jumpCooldown = 0;
+
     let pointerActive = false;
+    let pointerDownTime = 0;
     let pointerPos = null;
 
     const player = {
       x: canvas.width / 2,
-      y: canvas.height * 0.75,
+      y: canvas.height * 0.74,
       r: 14,
       vx: 0,
-      lateralSpeed: 330,
-      maxForwardSpeed: 310,
-      scale: 1
+      lateralSpeed: 340,
+      maxForwardSpeed: 315,
+      scale: 1,
+      z: 0,      // altura de salto (0 = en el suelo)
+      vz: 0      // velocidad vertical del salto
     };
 
-    let trackScroll = 0;
-    let entities = []; // { kind: "target" | "hazard", x, y, r?, w?, h? }
-    let spawnTimer = 0;
+    // Entidades guardadas por su distancia acumulada en el camino
+    let entities = []; // { kind: "target" | "hazard", trackDist, laneOffset, r?, w?, h? }
+    let nextSpawnDist = 140;
     let score = 0;
     let gameOver = false;
     let falling = false;
     let lastTime = performance.now();
+
+    function triggerJump() {
+      if (gameOver || falling) return;
+      if (player.z <= 1 && jumpCooldown <= 0) {
+        player.vz = 320;
+        jumpCooldown = 0.35;
+      }
+    }
 
     function endRun(title) {
       gameOver = true;
@@ -150,13 +179,16 @@
     }
 
     function resetGame() {
-      player.x = canvas.width / 2;
-      player.y = canvas.height * 0.75;
+      distance = 0;
+      player.x = canvas.width / 2 + getCurveOffset(0);
+      player.y = canvas.height * 0.74;
       player.vx = 0;
       player.scale = 1;
-      trackScroll = 0;
+      player.z = 0;
+      player.vz = 0;
+      jumpCooldown = 0;
       entities = [];
-      spawnTimer = 0.25;
+      nextSpawnDist = 140;
       score = 0;
       gameOver = false;
       falling = false;
@@ -174,12 +206,20 @@
       rawAx = acc.x || 0;
       rawAy = acc.y || 0;
 
-      // Toma la postura inicial al activar el sensor como punto neutro
       if (!calibrated) {
         neutralAx = rawAx;
         neutralAy = rawAy;
+        lastAy = rawAy;
         calibrated = true;
+        return;
       }
+
+      // Detecta tirón/sacudida rápida hacia arriba en el eje vertical del teléfono
+      const deltaAy = rawAy - lastAy;
+      if (deltaAy > 6.5 || (e.acceleration && (e.acceleration.y || 0) > 8.5)) {
+        triggerJump();
+      }
+      lastAy = rawAy;
     }
 
     async function enableSensors() {
@@ -202,10 +242,11 @@
 
     sensorBtn.addEventListener("click", enableSensors);
 
-    // Respaldo táctil: arrastra a los lados y mantén pulsado para avanzar
+    // Respaldo táctil: arrastra para moverte a los lados y toca rápido para saltar
     canvas.addEventListener("pointerdown", (e) => {
       const rect = canvas.getBoundingClientRect();
       pointerActive = true;
+      pointerDownTime = performance.now();
       pointerPos = { x: e.clientX - rect.left, y: e.clientY - rect.top };
     });
     canvas.addEventListener("pointermove", (e) => {
@@ -214,25 +255,26 @@
       pointerPos = { x: e.clientX - rect.left, y: e.clientY - rect.top };
     });
     window.addEventListener("pointerup", () => {
+      if (pointerActive && performance.now() - pointerDownTime < 180) {
+        triggerJump();
+      }
       pointerActive = false;
       pointerPos = null;
     });
 
-    function spawnEntityOnPath() {
-      const path = getPathBounds();
-      const margin = 22;
-      const minX = path.left + margin;
-      const maxX = path.right - margin;
+    function spawnEntityAt(trackDist) {
+      const usableHalf = pathWidth * 0.5 - 22;
       const isHazard = Math.random() < 0.45;
 
       if (isHazard) {
-        const w = 36 + Math.random() * 28;
+        const w = 36 + Math.random() * 26;
         const h = 18;
-        const x = path.left + 8 + Math.random() * Math.max(8, path.width - 16 - w);
-        entities.push({ kind: "hazard", x, y: -24, w, h });
+        const maxLane = Math.max(8, pathWidth * 0.5 - w * 0.5 - 8);
+        const laneOffset = (Math.random() * 2 - 1) * maxLane;
+        entities.push({ kind: "hazard", trackDist, laneOffset, w, h });
       } else {
-        const x = minX + Math.random() * Math.max(10, maxX - minX);
-        entities.push({ kind: "target", x, y: -24, r: 13 });
+        const laneOffset = (Math.random() * 2 - 1) * Math.max(10, usableHalf);
+        entities.push({ kind: "target", trackDist, laneOffset, r: 13 });
       }
     }
 
@@ -255,7 +297,19 @@
     function update(dt) {
       if (gameOver) return;
 
-      const path = getPathBounds();
+      if (jumpCooldown > 0) jumpCooldown -= dt;
+
+      // Física del salto (altura z sobre el camino)
+      if (player.z > 0 || player.vz > 0) {
+        player.z += player.vz * dt;
+        player.vz -= 920 * dt; // gravedad del salto
+        if (player.z <= 0) {
+          player.z = 0;
+          player.vz = 0;
+        }
+      }
+
+      const pathAtPlayer = getPathAtScreenY(player.y);
 
       if (falling) {
         player.scale = Math.max(0, player.scale - dt * 2.4);
@@ -267,7 +321,7 @@
       }
 
       let tiltX = 0;
-      let forwardFactor = 0; // 0 = detenido, >0 = avanza hacia adelante
+      let forwardFactor = 0;
 
       if (sensorActive && calibrated) {
         const dxTilt = rawAx - neutralAx;
@@ -278,8 +332,6 @@
           tiltX = Math.max(-1, Math.min(1, -dxTilt / 4.0));
         }
 
-        // Al inclinar la parte superior del celular hacia adelante/abajo, dyTilt suele cambiar de signo;
-        // si el avance sale invertido en tu celular, cambia el signo en forwardFactor.
         const deadzoneForward = 0.7;
         const rawForward = -dyTilt;
         if (rawForward > deadzoneForward) {
@@ -295,45 +347,53 @@
       player.vx = tiltX * player.lateralSpeed;
       player.x += player.vx * dt;
 
-      // Caída si se sale del camino
-      if (player.x < path.left || player.x > path.right) {
+      // Caída al salir de los bordes curvos del camino (solo cuando no está saltando muy alto o al tocar borde)
+      if (player.x < pathAtPlayer.left || player.x > pathAtPlayer.right) {
         falling = true;
         player.vx = 0;
         return;
       }
 
-      // Avance solo cuando se inclina hacia adelante
+      // Avance hacia adelante al inclinar
       const advanceSpeed = forwardFactor * (player.maxForwardSpeed + Math.min(120, score * 3));
 
       if (advanceSpeed > 1) {
-        trackScroll = (trackScroll + advanceSpeed * dt) % 48;
+        distance += advanceSpeed * dt;
 
-        spawnTimer -= dt;
-        if (spawnTimer <= 0) {
-          spawnEntityOnPath();
-          spawnTimer = Math.max(0.45, 1.0 - score * 0.008);
+        while (nextSpawnDist < distance + canvas.height + 80) {
+          spawnEntityAt(nextSpawnDist);
+          const spacing = Math.max(95, 195 - score * 1.5);
+          nextSpawnDist += spacing + Math.random() * 65;
+        }
+      }
+
+      const isAirborne = player.z > 14;
+
+      for (let i = entities.length - 1; i >= 0; i--) {
+        const ent = entities[i];
+        const screenY = player.y - (ent.trackDist - distance);
+
+        if (screenY > canvas.height + 50) {
+          entities.splice(i, 1);
+          continue;
         }
 
-        for (let i = entities.length - 1; i >= 0; i--) {
-          const ent = entities[i];
-          ent.y += advanceSpeed * dt;
+        const pRow = getPathAtScreenY(screenY);
+        const worldX = pRow.centerX + ent.laneOffset;
 
-          if (ent.kind === "target") {
-            if (circlesCollide(player.x, player.y, player.r, ent.x, ent.y, ent.r)) {
-              score += 1;
-              scoreEl.textContent = score;
-              entities.splice(i, 1);
-              continue;
-            }
-          } else if (ent.kind === "hazard") {
-            if (circleRectCollide(player.x, player.y, player.r * 0.88, ent.x, ent.y, ent.w, ent.h)) {
-              endRun("¡Chocaste con un obstáculo!");
-              return;
-            }
-          }
-
-          if (ent.y > canvas.height + 40) {
+        if (ent.kind === "target") {
+          if (circlesCollide(player.x, player.y, player.r + 4, worldX, screenY, ent.r)) {
+            score += 1;
+            scoreEl.textContent = score;
             entities.splice(i, 1);
+          }
+        } else if (ent.kind === "hazard") {
+          const rx = worldX - ent.w / 2;
+          const ry = screenY - ent.h / 2;
+          // Si vas en el aire (saltando) pasas por encima del obstáculo
+          if (!isAirborne && circleRectCollide(player.x, player.y, player.r * 0.86, rx, ry, ent.w, ent.h)) {
+            endRun("¡Chocaste con un obstáculo!");
+            return;
           }
         }
       }
@@ -342,55 +402,99 @@
     function draw() {
       ctx.clearRect(0, 0, canvas.width, canvas.height);
 
-      const path = getPathBounds();
+      const step = 12;
+      const leftPts = [];
+      const rightPts = [];
+      const centerPts = [];
 
-      // Camino
+      for (let y = -step; y <= canvas.height + step; y += step) {
+        const p = getPathAtScreenY(y);
+        leftPts.push({ x: p.left, y });
+        rightPts.push({ x: p.right, y });
+        centerPts.push({ x: p.centerX, y });
+      }
+
+      // Relleno del camino curvo
       ctx.fillStyle = "#1e293b";
-      ctx.fillRect(path.left, 0, path.width, canvas.height);
+      ctx.beginPath();
+      ctx.moveTo(leftPts[0].x, leftPts[0].y);
+      for (let i = 1; i < leftPts.length; i++) {
+        ctx.lineTo(leftPts[i].x, leftPts[i].y);
+      }
+      for (let i = rightPts.length - 1; i >= 0; i--) {
+        ctx.lineTo(rightPts[i].x, rightPts[i].y);
+      }
+      ctx.closePath();
+      ctx.fill();
 
-      // Líneas del camino que avanzan con el movimiento hacia adelante
+      // Líneas transversales curvadas para notar el avance
       ctx.strokeStyle = "rgba(148, 163, 184, 0.22)";
       ctx.lineWidth = 2;
-      for (let y = -48 + trackScroll; y < canvas.height + 48; y += 48) {
+      const lineSpacing = 48;
+      const firstLineDist = Math.floor((distance - 80) / lineSpacing) * lineSpacing;
+      for (let d = firstLineDist; d < distance + canvas.height + 80; d += lineSpacing) {
+        const sy = player.y - (d - distance);
+        if (sy < -20 || sy > canvas.height + 20) continue;
+        const pRow = getPathAtScreenY(sy);
         ctx.beginPath();
-        ctx.moveTo(path.left + 8, y);
-        ctx.lineTo(path.right - 8, y);
+        ctx.moveTo(pRow.left + 8, sy);
+        ctx.lineTo(pRow.right - 8, sy);
         ctx.stroke();
       }
 
-      // Bordes del camino
+      // Bordes izquierdo y derecho curvos
       ctx.strokeStyle = "#f59e0b";
       ctx.lineWidth = 4;
+
       ctx.beginPath();
-      ctx.moveTo(path.left, 0);
-      ctx.lineTo(path.left, canvas.height);
-      ctx.moveTo(path.right, 0);
-      ctx.lineTo(path.right, canvas.height);
+      ctx.moveTo(leftPts[0].x, leftPts[0].y);
+      for (let i = 1; i < leftPts.length; i++) ctx.lineTo(leftPts[i].x, leftPts[i].y);
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.moveTo(rightPts[0].x, rightPts[0].y);
+      for (let i = 1; i < rightPts.length; i++) ctx.lineTo(rightPts[i].x, rightPts[i].y);
       ctx.stroke();
 
       // Objetivos verdes y obstáculos rojos
       for (const ent of entities) {
+        const sy = player.y - (ent.trackDist - distance);
+        if (sy < -40 || sy > canvas.height + 40) continue;
+        const pRow = getPathAtScreenY(sy);
+        const worldX = pRow.centerX + ent.laneOffset;
+
         if (ent.kind === "target") {
           ctx.fillStyle = "#22c55e";
           ctx.beginPath();
-          ctx.arc(ent.x, ent.y, ent.r, 0, Math.PI * 2);
+          ctx.arc(worldX, sy, ent.r, 0, Math.PI * 2);
           ctx.fill();
         } else if (ent.kind === "hazard") {
           ctx.fillStyle = "#ef4444";
           ctx.beginPath();
-          ctx.roundRect(ent.x, ent.y, ent.w, ent.h, 5);
+          ctx.roundRect(worldX - ent.w / 2, sy - ent.h / 2, ent.w, ent.h, 5);
           ctx.fill();
         }
       }
 
-      // Jugador
+      // Sombra del jugador en el camino (se separa al saltar)
+      const jumpScale = 1 + Math.min(0.45, player.z * 0.008);
       ctx.save();
       ctx.translate(player.x, player.y);
       ctx.scale(player.scale, player.scale);
+
+      ctx.fillStyle = "rgba(0, 0, 0, 0.35)";
+      ctx.beginPath();
+      ctx.ellipse(0, 4, player.r * 0.95, player.r * 0.55, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Jugador desplazado hacia arriba según altura de salto z
+      ctx.translate(0, -player.z * 0.45);
+      ctx.scale(jumpScale, jumpScale);
       ctx.fillStyle = "#38bdf8";
       ctx.beginPath();
       ctx.arc(0, 0, player.r, 0, Math.PI * 2);
       ctx.fill();
+
       ctx.restore();
     }
 
