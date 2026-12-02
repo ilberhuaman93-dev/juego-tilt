@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>Camino Curvo y Espiral - Tilt</title>
+  <title>Camino Curvo - Círculos de Subida</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; touch-action: none; }
     body {
@@ -110,65 +110,24 @@
 
     let distance = 0;
 
-    // Geometría del camino en función de la distancia longitudinal `s`:
-    // Combina curvas constantes desde s = 0 con bucles en espiral de 360° cada 760 px (el primero en s = 320)
+    // Camino curvo continuo desde el inicio, sin bucles de espiral
     function getTrackSample(s) {
-      const baseScreenY = canvas.height * 0.74 - (s - distance);
+      const y = canvas.height * 0.74 - (s - distance);
       const maxAmp = Math.max(55, canvas.width * 0.25);
+      const x = canvas.width / 2 + Math.sin(s * 0.0065) * maxAmp;
 
-      // Curva constante desde el inicio (sin tramo recto)
-      let x = canvas.width / 2 + Math.sin(s * 0.0065) * maxAmp;
-      let y = baseScreenY;
-      let isSpiral = false;
-
-      // Tramos en espiral circular cada 760 px (primer bucle entre s=320 y s=680)
-      const period = 760;
-      const spiralStart = 320;
-      const spiralLen = 360;
-
-      if (s >= spiralStart) {
-        const local = (s - spiralStart) % period;
-        if (local <= spiralLen) {
-          isSpiral = true;
-          const t = local / spiralLen; // 0 a 1 (vuelta completa de 360 grados)
-          const angle = t * Math.PI * 2;
-          const loopRadiusX = Math.max(58, canvas.width * 0.23);
-          const loopRadiusY = 92;
-
-          // Entrada/salida suave al círculo en espiral
-          const env = Math.sin(t * Math.PI);
-          x += Math.sin(angle) * loopRadiusX * env;
-          y += (1 - Math.cos(angle)) * loopRadiusY * 0.55 * env;
-        }
-      }
-
-      // Derivada numérica para calcular la normal perpendicular del camino (ancho constante incluso en el bucle)
       const eps = 2;
       const s2 = s + eps;
-      const baseY2 = canvas.height * 0.74 - (s2 - distance);
-      let x2 = canvas.width / 2 + Math.sin(s2 * 0.0065) * maxAmp;
-      let y2 = baseY2;
-      if (s2 >= spiralStart) {
-        const local2 = (s2 - spiralStart) % period;
-        if (local2 <= spiralLen) {
-          const t2 = local2 / spiralLen;
-          const angle2 = t2 * Math.PI * 2;
-          const loopRadiusX = Math.max(58, canvas.width * 0.23);
-          const loopRadiusY = 92;
-          const env2 = Math.sin(t2 * Math.PI);
-          x2 += Math.sin(angle2) * loopRadiusX * env2;
-          y2 += (1 - Math.cos(angle2)) * loopRadiusY * 0.55 * env2;
-        }
-      }
+      const y2 = canvas.height * 0.74 - (s2 - distance);
+      const x2 = canvas.width / 2 + Math.sin(s2 * 0.0065) * maxAmp;
 
       const tx = x2 - x;
       const ty = y2 - y;
       const len = Math.hypot(tx, ty) || 1;
-      // Vector normal perpendicular hacia la derecha del avance
       const nx = -ty / len;
       const ny = tx / len;
 
-      return { s, x, y, nx, ny, isSpiral };
+      return { s, x, y, nx, ny };
     }
 
     let rawAx = 0;
@@ -185,7 +144,6 @@
     let pointerDownTime = 0;
     let pointerPos = null;
 
-    // El jugador se mueve lateralmente por `laneOffset` respecto al centro del camino en `distance`
     const player = {
       laneOffset: 0,
       r: 12,
@@ -197,13 +155,27 @@
       vz: 0
     };
 
-    // Entidades persistentes: nunca se borran al avanzar o retroceder (solo al recogerlas)
-    let entities = []; // { kind: "target" | "hazard", s, laneOffset, r?, w?, h?, collected }
+    // Entidades: recompensas ("target"), obstáculos ("hazard") y círculos de subida ("climbCircle")
+    let entities = [];
     let generatedUpToS = 60;
+    let nextClimbS = 220;
     let score = 0;
     let gameOver = false;
     let falling = false;
     let lastTime = performance.now();
+
+    function spawnClimbCircleAt(sPos) {
+      // Tamaños variados: pequeño (24), mediano (36) o grande (48)
+      const sizes = [24, 36, 48];
+      const radius = sizes[Math.floor(Math.random() * sizes.length)];
+      entities.push({
+        kind: "climbCircle",
+        s: sPos,
+        laneOffset: 0,
+        radius,
+        climbed: false
+      });
+    }
 
     function populateTrack() {
       const targetS = distance + 1800;
@@ -211,9 +183,15 @@
       const halfLane = Math.max(12, pw * 0.5 - 16);
 
       while (generatedUpToS < targetS) {
-        generatedUpToS += 78; // Espaciado constante para que siempre haya recompensas y obstáculos visibles
+        generatedUpToS += 78;
 
-        // Alterna con patrón equilibrado para que nunca falten ni recompensas ni obstáculos
+        // Genera círculos de subida de distintos tamaños a medida que avanzas
+        if (generatedUpToS >= nextClimbS) {
+          spawnClimbCircleAt(generatedUpToS);
+          nextClimbS += 340 + Math.random() * 180;
+          continue;
+        }
+
         const stepIndex = Math.round(generatedUpToS / 78);
         const isHazard = stepIndex % 3 === 0;
 
@@ -267,6 +245,7 @@
       jumpCooldown = 0;
       entities = [];
       generatedUpToS = 60;
+      nextClimbS = 220;
       score = 0;
       gameOver = false;
       falling = false;
@@ -320,7 +299,6 @@
 
     sensorBtn.addEventListener("click", enableSensors);
 
-    // Respaldo táctil
     canvas.addEventListener("pointerdown", (e) => {
       const rect = canvas.getBoundingClientRect();
       pointerActive = true;
@@ -394,16 +372,13 @@
         moveFactor = pointerPos.y < sampleNow.y ? 0.85 : -0.7;
       }
 
-      // Movimiento lateral dentro del carril del camino
       player.laneOffset += tiltX * player.lateralSpeed * dt;
 
-      // Si cruza cualquiera de los dos bordes del camino estrecho, cae
       if (Math.abs(player.laneOffset) > halfWidth) {
         falling = true;
         return;
       }
 
-      // Avance hacia adelante o retroceso hacia atrás
       let travelSpeed = 0;
       if (moveFactor > 0) {
         travelSpeed = moveFactor * (player.maxForwardSpeed + Math.min(110, score * 2.5));
@@ -418,9 +393,27 @@
 
       const isAirborne = player.z > 14;
 
-      // Colisiones evaluadas en coordenadas del camino (s y laneOffset) para máxima precisión en curvas y espirales
       for (let i = 0; i < entities.length; i++) {
         const ent = entities[i];
+
+        if (ent.kind === "climbCircle") {
+          if (!ent.climbed) {
+            const ds = Math.abs(ent.s - distance);
+            if (ds <= ent.radius + 8 && Math.abs(player.laneOffset) <= ent.radius) {
+              ent.climbed = true;
+              // Los círculos más pequeños dan más puntos por precisión
+              const bonus = ent.radius <= 26 ? 3 : ent.radius <= 38 ? 2 : 1;
+              score += bonus;
+              scoreEl.textContent = score;
+              // Pequeño impulso vertical al subir por el círculo
+              if (player.z <= 2) {
+                player.vz = 170;
+              }
+            }
+          }
+          continue;
+        }
+
         if (ent.collected) continue;
 
         const ds = Math.abs(ent.s - distance);
@@ -450,7 +443,6 @@
       const pw = getPathWidth();
       const halfW = pw * 0.5;
 
-      // Muestreamos desde detrás del jugador hasta bien por delante en pantalla
       const startS = Math.max(0, distance - 260);
       const endS = distance + canvas.height + 260;
       const stepS = 10;
@@ -460,7 +452,7 @@
         samples.push(getTrackSample(s));
       }
 
-      // 1. Relleno continuo del camino curvo y en espiral
+      // 1. Relleno del camino curvo
       if (samples.length > 1) {
         ctx.fillStyle = "#1e293b";
         ctx.beginPath();
@@ -478,49 +470,64 @@
         ctx.fill();
       }
 
-      // 2. Peldaños / líneas transversales para notar el avance y la subida en espiral
+      // 2. Líneas transversales del camino
+      ctx.strokeStyle = "rgba(148, 163, 184, 0.22)";
       ctx.lineWidth = 2;
       const rungStep = 40;
       const firstRung = Math.floor(startS / rungStep) * rungStep;
       for (let s = firstRung; s <= endS; s += rungStep) {
         if (s < 0) continue;
         const pt = getTrackSample(s);
-        ctx.strokeStyle = pt.isSpiral
-          ? "rgba(56, 189, 248, 0.35)"
-          : "rgba(148, 163, 184, 0.22)";
         ctx.beginPath();
         ctx.moveTo(pt.x - pt.nx * (halfW - 5), pt.y - pt.ny * (halfW - 5));
         ctx.lineTo(pt.x + pt.nx * (halfW - 5), pt.y + pt.ny * (halfW - 5));
         ctx.stroke();
       }
 
-      // 3. Bordes laterales del camino (ámbar en curvas, celeste brillante en los bucles de espiral)
+      // 3. Bordes laterales ámbar
+      ctx.strokeStyle = "#f59e0b";
       ctx.lineWidth = 4;
-      for (let i = 0; i < samples.length - 1; i++) {
-        const a = samples[i];
-        const b = samples[i + 1];
-        ctx.strokeStyle = (a.isSpiral || b.isSpiral) ? "#38bdf8" : "#f59e0b";
-
+      if (samples.length > 1) {
         ctx.beginPath();
-        ctx.moveTo(a.x - a.nx * halfW, a.y - a.ny * halfW);
-        ctx.lineTo(b.x - b.nx * halfW, b.y - b.ny * halfW);
+        ctx.moveTo(samples[0].x - samples[0].nx * halfW, samples[0].y - samples[0].ny * halfW);
+        for (let i = 1; i < samples.length; i++) {
+          const pt = samples[i];
+          ctx.lineTo(pt.x - pt.nx * halfW, pt.y - pt.ny * halfW);
+        }
         ctx.stroke();
 
         ctx.beginPath();
-        ctx.moveTo(a.x + a.nx * halfW, a.y + a.ny * halfW);
-        ctx.lineTo(b.x + b.nx * halfW, b.y + b.ny * halfW);
+        ctx.moveTo(samples[0].x + samples[0].nx * halfW, samples[0].y + samples[0].ny * halfW);
+        for (let i = 1; i < samples.length; i++) {
+          const pt = samples[i];
+          ctx.lineTo(pt.x + pt.nx * halfW, pt.y + pt.ny * halfW);
+        }
         ctx.stroke();
       }
 
-      // 4. Recompensas verdes y obstáculos rojos sobre el camino
+      // 4. Círculos de subida de distintos tamaños, recompensas verdes y obstáculos rojos
       for (let i = 0; i < entities.length; i++) {
         const ent = entities[i];
-        if (ent.collected) continue;
         if (ent.s < startS || ent.s > endS) continue;
 
         const pt = getTrackSample(ent.s);
         const wx = pt.x + pt.nx * ent.laneOffset;
         const wy = pt.y + pt.ny * ent.laneOffset;
+
+        if (ent.kind === "climbCircle") {
+          ctx.save();
+          ctx.strokeStyle = ent.climbed ? "rgba(56, 189, 248, 0.35)" : "#38bdf8";
+          ctx.fillStyle = ent.climbed ? "rgba(56, 189, 248, 0.06)" : "rgba(56, 189, 248, 0.16)";
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          ctx.arc(wx, wy, ent.radius, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+          ctx.restore();
+          continue;
+        }
+
+        if (ent.collected) continue;
 
         if (ent.kind === "target") {
           ctx.fillStyle = "#22c55e";
@@ -540,7 +547,7 @@
         }
       }
 
-      // 5. Jugador y su sombra en la posición actual del camino
+      // 5. Jugador y su sombra
       const pSample = getTrackSample(distance);
       const px = pSample.x + pSample.nx * player.laneOffset;
       const py = pSample.y + pSample.ny * player.laneOffset;
