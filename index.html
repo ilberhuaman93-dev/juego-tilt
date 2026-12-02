@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>Camino Espiral Tilt</title>
+  <title>Camino Tilt - Avance y Obstáculos</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; touch-action: none; }
     body {
@@ -30,7 +30,7 @@
       pointer-events: none;
     }
     .pill {
-      background: rgba(15, 23, 42, 0.9);
+      background: rgba(15, 23, 42, 0.88);
       border: 1px solid rgba(148, 163, 184, 0.25);
       padding: 8px 14px;
       border-radius: 999px;
@@ -96,104 +96,21 @@
     const restartBtn = document.getElementById("restartBtn");
 
     function resizeCanvas() {
-      const w = Math.max(280, Math.min(window.innerWidth || 360, 480));
-      const h = Math.max(480, window.innerHeight || 720);
+      const w = Math.min(window.innerWidth, 480);
+      const h = window.innerHeight;
       canvas.width = w;
       canvas.height = h;
     }
     resizeCanvas();
     window.addEventListener("resize", resizeCanvas);
 
-    function getPathWidth() {
-      return Math.max(88, Math.min(114, canvas.width * 0.29));
-    }
-
-    // Espirales generadas dinámicamente a medida que avanzas:
-    // { startS, length, turns (1 o 2), radius (pequeña/mediana/grande), dir (1 o -1) }
-    let spirals = [];
-    let generatedSpiralUpTo = 0;
-
-    function ensureSpiralsUpTo(maxS) {
-      const sizes = [52, 74, 98]; // espirales pequeñas, medianas y grandes
-      const turnOptions = [1, 2]; // de 1 o 2 vueltas
-
-      if (spirals.length === 0) {
-        spirals.push({
-          startS: 260,
-          length: 360,
-          turns: 1,
-          radius: 72,
-          dir: 1
-        });
-        generatedSpiralUpTo = 620;
-      }
-
-      while (generatedSpiralUpTo < maxS + 1600) {
-        const gap = 340 + Math.random() * 240;
-        const startS = generatedSpiralUpTo + gap;
-        const turns = turnOptions[Math.floor(Math.random() * turnOptions.length)];
-        const radius = sizes[Math.floor(Math.random() * sizes.length)];
-        const length = turns === 2 ? 540 + Math.random() * 120 : 340 + Math.random() * 100;
-        const dir = Math.random() < 0.5 ? 1 : -1;
-
-        spirals.push({ startS, length, turns, radius, dir });
-        generatedSpiralUpTo = startS + length;
-      }
-    }
-
-    function evalSpiralAt(s) {
-      for (let i = 0; i < spirals.length; i++) {
-        const sp = spirals[i];
-        if (s >= sp.startS && s <= sp.startS + sp.length) {
-          const t = (s - sp.startS) / sp.length; // 0 a 1 dentro de la espiral
-          // Suavizado en los extremos para enlazar sin saltos bruscos
-          const smooth = t * t * (3 - 2 * t);
-          const angle = smooth * Math.PI * 2 * sp.turns * sp.dir;
-          // Radio creciente/en espiral a lo largo del recorrido
-          const rNow = sp.radius * (0.45 + 0.55 * Math.sin(t * Math.PI));
-          return {
-            active: true,
-            dx: (Math.cos(angle) - 1) * rNow * 0.85,
-            dy: Math.sin(angle) * rNow * 0.55
-          };
-        }
-      }
-      return { active: false, dx: 0, dy: 0 };
-    }
-
-    let distance = 0;
-
-    function computePointAt(s) {
-      const maxCurveAmp = Math.max(52, canvas.width * 0.24);
-      const baseX = canvas.width / 2 + Math.sin(s * 0.0065) * maxCurveAmp;
-      const baseY = canvas.height * 0.74 - (s - distance);
-
-      const sp = evalSpiralAt(s);
+    function getPathBounds() {
+      const pathWidth = Math.min(176, canvas.width * 0.44);
+      const centerX = canvas.width / 2;
       return {
-        x: baseX + sp.dx,
-        y: baseY + sp.dy,
-        isSpiral: sp.active
-      };
-    }
-
-    function getTrackSample(s) {
-      const p1 = computePointAt(s);
-      const eps = 2.5;
-      const p2 = computePointAt(s + eps);
-
-      const tx = p2.x - p1.x;
-      const ty = p2.y - p1.y;
-      const len = Math.hypot(tx, ty) || 1;
-      const nx = -ty / len;
-      const ny = tx / len;
-
-      return {
-        s,
-        x: p1.x,
-        y: p1.y,
-        nx,
-        ny,
-        isSpiral: p1.isSpiral || p2.isSpiral
+        left: centerX - pathWidth / 2,
+        right: centerX + pathWidth / 2,
+        width: pathWidth
       };
     }
 
@@ -204,76 +121,26 @@
     let calibrated = false;
     let sensorActive = false;
 
-    let lastAy = 0;
-    let jumpCooldown = 0;
-
     let pointerActive = false;
-    let pointerDownTime = 0;
     let pointerPos = null;
 
     const player = {
-      laneOffset: 0,
-      r: 12,
-      lateralSpeed: 290,
+      x: canvas.width / 2,
+      y: canvas.height * 0.75,
+      r: 14,
+      vx: 0,
+      lateralSpeed: 330,
       maxForwardSpeed: 310,
-      maxBackwardSpeed: 200,
-      scale: 1,
-      z: 0,
-      vz: 0
+      scale: 1
     };
 
-    // Solo recompensas ("target") y obstáculos ("hazard"), sin círculos sueltos
-    let entities = [];
-    let generatedUpToS = 60;
+    let trackScroll = 0;
+    let entities = []; // { kind: "target" | "hazard", x, y, r?, w?, h? }
+    let spawnTimer = 0;
     let score = 0;
     let gameOver = false;
     let falling = false;
     let lastTime = performance.now();
-
-    function populateTrack() {
-      ensureSpiralsUpTo(distance);
-      const targetS = distance + 1800;
-      const pw = getPathWidth();
-      const halfLane = Math.max(12, pw * 0.5 - 16);
-
-      while (generatedUpToS < targetS) {
-        generatedUpToS += 78;
-        const stepIndex = Math.round(generatedUpToS / 78);
-        const isHazard = stepIndex % 3 === 0;
-
-        if (isHazard) {
-          const w = Math.min(34, pw * 0.34);
-          const h = 15;
-          const maxOffset = Math.max(8, pw * 0.5 - w * 0.5 - 6);
-          const laneOffset = (Math.random() * 2 - 1) * maxOffset;
-          entities.push({
-            kind: "hazard",
-            s: generatedUpToS,
-            laneOffset,
-            w,
-            h,
-            collected: false
-          });
-        } else {
-          const laneOffset = (Math.random() * 2 - 1) * halfLane;
-          entities.push({
-            kind: "target",
-            s: generatedUpToS,
-            laneOffset,
-            r: 10,
-            collected: false
-          });
-        }
-      }
-    }
-
-    function triggerJump() {
-      if (gameOver || falling) return;
-      if (player.z <= 1 && jumpCooldown <= 0) {
-        player.vz = 330;
-        jumpCooldown = 0.35;
-      }
-    }
 
     function endRun(title) {
       gameOver = true;
@@ -283,23 +150,19 @@
     }
 
     function resetGame() {
-      distance = 0;
-      player.laneOffset = 0;
+      player.x = canvas.width / 2;
+      player.y = canvas.height * 0.75;
+      player.vx = 0;
       player.scale = 1;
-      player.z = 0;
-      player.vz = 0;
-      jumpCooldown = 0;
-      spirals = [];
-      generatedSpiralUpTo = 0;
+      trackScroll = 0;
       entities = [];
-      generatedUpToS = 60;
+      spawnTimer = 0.25;
       score = 0;
       gameOver = false;
       falling = false;
       calibrated = false;
       scoreEl.textContent = "0";
       overlay.classList.remove("visible");
-      populateTrack();
       lastTime = performance.now();
     }
 
@@ -311,19 +174,12 @@
       rawAx = acc.x || 0;
       rawAy = acc.y || 0;
 
+      // Toma la postura inicial al activar el sensor como punto neutro
       if (!calibrated) {
         neutralAx = rawAx;
         neutralAy = rawAy;
-        lastAy = rawAy;
         calibrated = true;
-        return;
       }
-
-      const deltaAy = rawAy - lastAy;
-      if (deltaAy > 6.2 || (e.acceleration && (e.acceleration.y || 0) > 8.0)) {
-        triggerJump();
-      }
-      lastAy = rawAy;
     }
 
     async function enableSensors() {
@@ -346,10 +202,10 @@
 
     sensorBtn.addEventListener("click", enableSensors);
 
+    // Respaldo táctil: arrastra a los lados y mantén pulsado para avanzar
     canvas.addEventListener("pointerdown", (e) => {
       const rect = canvas.getBoundingClientRect();
       pointerActive = true;
-      pointerDownTime = performance.now();
       pointerPos = { x: e.clientX - rect.left, y: e.clientY - rect.top };
     });
     canvas.addEventListener("pointermove", (e) => {
@@ -358,34 +214,52 @@
       pointerPos = { x: e.clientX - rect.left, y: e.clientY - rect.top };
     });
     window.addEventListener("pointerup", () => {
-      if (pointerActive && performance.now() - pointerDownTime < 180) {
-        triggerJump();
-      }
       pointerActive = false;
       pointerPos = null;
     });
 
+    function spawnEntityOnPath() {
+      const path = getPathBounds();
+      const margin = 22;
+      const minX = path.left + margin;
+      const maxX = path.right - margin;
+      const isHazard = Math.random() < 0.45;
+
+      if (isHazard) {
+        const w = 36 + Math.random() * 28;
+        const h = 18;
+        const x = path.left + 8 + Math.random() * Math.max(8, path.width - 16 - w);
+        entities.push({ kind: "hazard", x, y: -24, w, h });
+      } else {
+        const x = minX + Math.random() * Math.max(10, maxX - minX);
+        entities.push({ kind: "target", x, y: -24, r: 13 });
+      }
+    }
+
+    function circleRectCollide(cx, cy, cr, rx, ry, rw, rh) {
+      const closestX = Math.max(rx, Math.min(cx, rx + rw));
+      const closestY = Math.max(ry, Math.min(cy, ry + rh));
+      const dx = cx - closestX;
+      const dy = cy - closestY;
+      return (dx * dx + dy * dy) < (cr * cr);
+    }
+
+    function circlesCollide(ax, ay, ar, bx, by, br) {
+      const dx = ax - bx;
+      const dy = ay - by;
+      const distSq = dx * dx + dy * dy;
+      const radSum = ar + br;
+      return distSq <= radSum * radSum;
+    }
+
     function update(dt) {
       if (gameOver) return;
 
-      populateTrack();
-
-      if (jumpCooldown > 0) jumpCooldown -= dt;
-
-      if (player.z > 0 || player.vz > 0) {
-        player.z += player.vz * dt;
-        player.vz -= 920 * dt;
-        if (player.z <= 0) {
-          player.z = 0;
-          player.vz = 0;
-        }
-      }
-
-      const pw = getPathWidth();
-      const halfWidth = pw * 0.5;
+      const path = getPathBounds();
 
       if (falling) {
         player.scale = Math.max(0, player.scale - dt * 2.4);
+        player.y += dt * 90;
         if (player.scale <= 0.05) {
           endRun("¡Te caíste del camino!");
         }
@@ -393,73 +267,73 @@
       }
 
       let tiltX = 0;
-      let moveFactor = 0;
+      let forwardFactor = 0; // 0 = detenido, >0 = avanza hacia adelante
 
       if (sensorActive && calibrated) {
         const dxTilt = rawAx - neutralAx;
         const dyTilt = rawAy - neutralAy;
 
-        const deadzoneX = 0.6;
+        const deadzoneX = 0.65;
         if (Math.abs(dxTilt) > deadzoneX) {
-          tiltX = Math.max(-1, Math.min(1, -dxTilt / 3.8));
+          tiltX = Math.max(-1, Math.min(1, -dxTilt / 4.0));
         }
 
-        const deadzonePitch = 0.7;
-        const pitchValue = -dyTilt;
-        if (pitchValue > deadzonePitch) {
-          moveFactor = Math.min(1, (pitchValue - deadzonePitch) / 3.8);
-        } else if (pitchValue < -deadzonePitch) {
-          moveFactor = Math.max(-1, (pitchValue + deadzonePitch) / 3.8);
+        // Al inclinar la parte superior del celular hacia adelante/abajo, dyTilt suele cambiar de signo;
+        // si el avance sale invertido en tu celular, cambia el signo en forwardFactor.
+        const deadzoneForward = 0.7;
+        const rawForward = -dyTilt;
+        if (rawForward > deadzoneForward) {
+          forwardFactor = Math.min(1, (rawForward - deadzoneForward) / 4.0);
         }
       } else if (pointerActive && pointerPos) {
-        const sampleNow = getTrackSample(distance);
-        const currentWorldX = sampleNow.x + sampleNow.nx * player.laneOffset;
-        const diffX = pointerPos.x - currentWorldX;
-        tiltX = Math.max(-1, Math.min(1, diffX / 65));
-        moveFactor = pointerPos.y < sampleNow.y ? 0.85 : -0.7;
+        const diffX = pointerPos.x - player.x;
+        tiltX = Math.max(-1, Math.min(1, diffX / 80));
+        forwardFactor = 0.85;
       }
 
-      player.laneOffset += tiltX * player.lateralSpeed * dt;
+      // Movimiento lateral
+      player.vx = tiltX * player.lateralSpeed;
+      player.x += player.vx * dt;
 
-      if (Math.abs(player.laneOffset) > halfWidth) {
+      // Caída si se sale del camino
+      if (player.x < path.left || player.x > path.right) {
         falling = true;
+        player.vx = 0;
         return;
       }
 
-      let travelSpeed = 0;
-      if (moveFactor > 0) {
-        travelSpeed = moveFactor * (player.maxForwardSpeed + Math.min(110, score * 2.5));
-      } else if (moveFactor < 0) {
-        travelSpeed = moveFactor * player.maxBackwardSpeed;
-      }
+      // Avance solo cuando se inclina hacia adelante
+      const advanceSpeed = forwardFactor * (player.maxForwardSpeed + Math.min(120, score * 3));
 
-      if (Math.abs(travelSpeed) > 1) {
-        distance = Math.max(0, distance + travelSpeed * dt);
-        populateTrack();
-      }
+      if (advanceSpeed > 1) {
+        trackScroll = (trackScroll + advanceSpeed * dt) % 48;
 
-      const isAirborne = player.z > 14;
+        spawnTimer -= dt;
+        if (spawnTimer <= 0) {
+          spawnEntityOnPath();
+          spawnTimer = Math.max(0.45, 1.0 - score * 0.008);
+        }
 
-      for (let i = 0; i < entities.length; i++) {
-        const ent = entities[i];
-        if (ent.collected) continue;
+        for (let i = entities.length - 1; i >= 0; i--) {
+          const ent = entities[i];
+          ent.y += advanceSpeed * dt;
 
-        const ds = Math.abs(ent.s - distance);
-        if (ds > 30) continue;
-
-        const dl = Math.abs(ent.laneOffset - player.laneOffset);
-
-        if (ent.kind === "target") {
-          const hitDist = player.r + ent.r + 4;
-          if (ds * ds + dl * dl <= hitDist * hitDist) {
-            ent.collected = true;
-            score += 1;
-            scoreEl.textContent = score;
+          if (ent.kind === "target") {
+            if (circlesCollide(player.x, player.y, player.r, ent.x, ent.y, ent.r)) {
+              score += 1;
+              scoreEl.textContent = score;
+              entities.splice(i, 1);
+              continue;
+            }
+          } else if (ent.kind === "hazard") {
+            if (circleRectCollide(player.x, player.y, player.r * 0.88, ent.x, ent.y, ent.w, ent.h)) {
+              endRun("¡Chocaste con un obstáculo!");
+              return;
+            }
           }
-        } else if (ent.kind === "hazard") {
-          if (!isAirborne && ds < (ent.h * 0.5 + player.r * 0.75) && dl < (ent.w * 0.5 + player.r * 0.75)) {
-            endRun("¡Chocaste con un obstáculo!");
-            return;
+
+          if (ent.y > canvas.height + 40) {
+            entities.splice(i, 1);
           }
         }
       }
@@ -468,118 +342,55 @@
     function draw() {
       ctx.clearRect(0, 0, canvas.width, canvas.height);
 
-      const pw = getPathWidth();
-      const halfW = pw * 0.5;
+      const path = getPathBounds();
 
-      const startS = Math.max(0, distance - 260);
-      const endS = distance + canvas.height + 260;
-      const stepS = 8;
+      // Camino
+      ctx.fillStyle = "#1e293b";
+      ctx.fillRect(path.left, 0, path.width, canvas.height);
 
-      const samples = [];
-      for (let s = startS; s <= endS; s += stepS) {
-        samples.push(getTrackSample(s));
-      }
-
-      // 1. Relleno continuo del camino con espirales de 1 o 2 vueltas
-      if (samples.length > 1) {
-        ctx.fillStyle = "#1e293b";
-        ctx.beginPath();
-        const first = samples[0];
-        ctx.moveTo(first.x - first.nx * halfW, first.y - first.ny * halfW);
-        for (let i = 1; i < samples.length; i++) {
-          const pt = samples[i];
-          ctx.lineTo(pt.x - pt.nx * halfW, pt.y - pt.ny * halfW);
-        }
-        for (let i = samples.length - 1; i >= 0; i--) {
-          const pt = samples[i];
-          ctx.lineTo(pt.x + pt.nx * halfW, pt.y + pt.ny * halfW);
-        }
-        ctx.closePath();
-        ctx.fill();
-      }
-
-      // 2. Líneas transversales del camino
+      // Líneas del camino que avanzan con el movimiento hacia adelante
       ctx.strokeStyle = "rgba(148, 163, 184, 0.22)";
       ctx.lineWidth = 2;
-      const rungStep = 40;
-      const firstRung = Math.floor(startS / rungStep) * rungStep;
-      for (let s = firstRung; s <= endS; s += rungStep) {
-        if (s < 0) continue;
-        const pt = getTrackSample(s);
+      for (let y = -48 + trackScroll; y < canvas.height + 48; y += 48) {
         ctx.beginPath();
-        ctx.moveTo(pt.x - pt.nx * (halfW - 5), pt.y - pt.ny * (halfW - 5));
-        ctx.lineTo(pt.x + pt.nx * (halfW - 5), pt.y + pt.ny * (halfW - 5));
+        ctx.moveTo(path.left + 8, y);
+        ctx.lineTo(path.right - 8, y);
         ctx.stroke();
       }
 
-      // 3. Bordes laterales del camino (celeste cuando el camino forma una espiral)
+      // Bordes del camino
+      ctx.strokeStyle = "#f59e0b";
       ctx.lineWidth = 4;
-      for (let i = 0; i < samples.length - 1; i++) {
-        const a = samples[i];
-        const b = samples[i + 1];
-        ctx.strokeStyle = (a.isSpiral || b.isSpiral) ? "#38bdf8" : "#f59e0b";
+      ctx.beginPath();
+      ctx.moveTo(path.left, 0);
+      ctx.lineTo(path.left, canvas.height);
+      ctx.moveTo(path.right, 0);
+      ctx.lineTo(path.right, canvas.height);
+      ctx.stroke();
 
-        ctx.beginPath();
-        ctx.moveTo(a.x - a.nx * halfW, a.y - a.ny * halfW);
-        ctx.lineTo(b.x - b.nx * halfW, b.y - b.ny * halfW);
-        ctx.stroke();
-
-        ctx.beginPath();
-        ctx.moveTo(a.x + a.nx * halfW, a.y + a.ny * halfW);
-        ctx.lineTo(b.x + b.nx * halfW, b.y + b.ny * halfW);
-        ctx.stroke();
-      }
-
-      // 4. Recompensas verdes y obstáculos rojos
-      for (let i = 0; i < entities.length; i++) {
-        const ent = entities[i];
-        if (ent.collected) continue;
-        if (ent.s < startS || ent.s > endS) continue;
-
-        const pt = getTrackSample(ent.s);
-        const wx = pt.x + pt.nx * ent.laneOffset;
-        const wy = pt.y + pt.ny * ent.laneOffset;
-
+      // Objetivos verdes y obstáculos rojos
+      for (const ent of entities) {
         if (ent.kind === "target") {
           ctx.fillStyle = "#22c55e";
           ctx.beginPath();
-          ctx.arc(wx, wy, ent.r, 0, Math.PI * 2);
+          ctx.arc(ent.x, ent.y, ent.r, 0, Math.PI * 2);
           ctx.fill();
         } else if (ent.kind === "hazard") {
-          ctx.save();
-          ctx.translate(wx, wy);
-          const angle = Math.atan2(pt.ny, pt.nx);
-          ctx.rotate(angle);
           ctx.fillStyle = "#ef4444";
           ctx.beginPath();
-          ctx.roundRect(-ent.w / 2, -ent.h / 2, ent.w, ent.h, 4);
+          ctx.roundRect(ent.x, ent.y, ent.w, ent.h, 5);
           ctx.fill();
-          ctx.restore();
         }
       }
 
-      // 5. Jugador y su sombra
-      const pSample = getTrackSample(distance);
-      const px = pSample.x + pSample.nx * player.laneOffset;
-      const py = pSample.y + pSample.ny * player.laneOffset;
-      const jumpScale = 1 + Math.min(0.45, player.z * 0.008);
-
+      // Jugador
       ctx.save();
-      ctx.translate(px, py);
+      ctx.translate(player.x, player.y);
       ctx.scale(player.scale, player.scale);
-
-      ctx.fillStyle = "rgba(0, 0, 0, 0.38)";
-      ctx.beginPath();
-      ctx.ellipse(0, 4, player.r * 0.95, player.r * 0.55, 0, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.translate(0, -player.z * 0.45);
-      ctx.scale(jumpScale, jumpScale);
       ctx.fillStyle = "#38bdf8";
       ctx.beginPath();
       ctx.arc(0, 0, player.r, 0, Math.PI * 2);
       ctx.fill();
-
       ctx.restore();
     }
 
@@ -591,7 +402,6 @@
       requestAnimationFrame(loop);
     }
 
-    populateTrack();
     requestAnimationFrame(loop);
   </script>
 </body>
