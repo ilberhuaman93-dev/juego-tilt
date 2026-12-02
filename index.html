@@ -3,15 +3,18 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>Camino Curvo - Tilt</title>
+  <title>Camino Tilt - Caída al Borde</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; touch-action: none; }
-    html, body {
-      width: 100%;
-      height: 100%;
+    body {
       background: #090d16;
       color: #f8fafc;
       font-family: system-ui, -apple-system, sans-serif;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      min-height: 100vh;
       overflow: hidden;
     }
     #hud {
@@ -27,7 +30,7 @@
       pointer-events: none;
     }
     .pill {
-      background: rgba(15, 23, 42, 0.9);
+      background: rgba(15, 23, 42, 0.88);
       border: 1px solid rgba(148, 163, 184, 0.25);
       padding: 8px 14px;
       border-radius: 999px;
@@ -47,18 +50,15 @@
       pointer-events: auto;
     }
     button:active { transform: scale(0.97); }
-    #game {
+    canvas {
       display: block;
-      width: 100%;
-      max-width: 480px;
-      height: 100%;
-      margin: 0 auto;
-      background: #0f172a;
+      background: #090d16;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
     }
     #overlay {
       position: fixed;
       inset: 0;
-      background: rgba(9, 13, 22, 0.88);
+      background: rgba(9, 13, 22, 0.86);
       display: none;
       flex-direction: column;
       align-items: center;
@@ -80,387 +80,269 @@
   <canvas id="game"></canvas>
 
   <div id="overlay">
-    <h2 id="overTitle">Has muerto</h2>
+    <h2 id="overTitle">¡Te caíste del camino!</h2>
     <p id="finalScore">Puntos: 0</p>
     <button id="restartBtn" type="button">Intentar de nuevo</button>
   </div>
 
   <script>
-    (function () {
-      var canvas = document.getElementById("game");
-      var ctx = canvas.getContext("2d");
-      var scoreEl = document.getElementById("score");
-      var sensorBtn = document.getElementById("sensorBtn");
-      var overlay = document.getElementById("overlay");
-      var overTitleEl = document.getElementById("overTitle");
-      var finalScoreEl = document.getElementById("finalScore");
-      var restartBtn = document.getElementById("restartBtn");
+    const canvas = document.getElementById("game");
+    const ctx = canvas.getContext("2d");
+    const scoreEl = document.getElementById("score");
+    const sensorBtn = document.getElementById("sensorBtn");
+    const overlay = document.getElementById("overlay");
+    const overTitleEl = document.getElementById("overTitle");
+    const finalScoreEl = document.getElementById("finalScore");
+    const restartBtn = document.getElementById("restartBtn");
 
-      function syncCanvasSize() {
-        var rect = canvas.getBoundingClientRect();
-        var w = Math.round(rect.width) || Math.min(window.innerWidth || 360, 480);
-        var h = Math.round(rect.height) || (window.innerHeight || 720);
-        if (canvas.width !== w || canvas.height !== h) {
-          canvas.width = w;
-          canvas.height = h;
-        }
-      }
-      syncCanvasSize();
-      window.addEventListener("resize", syncCanvasSize);
+    function resizeCanvas() {
+      const w = Math.min(window.innerWidth, 480);
+      const h = window.innerHeight;
+      canvas.width = w;
+      canvas.height = h;
+    }
+    resizeCanvas();
+    window.addEventListener("resize", resizeCanvas);
 
-      function getPathWidth() {
-        return Math.max(84, Math.min(110, canvas.width * 0.28));
-      }
-
-      var distance = 0;
-
-      function getCurveX(s) {
-        var pw = getPathWidth();
-        var safeMargin = pw * 0.5 + 16;
-        var maxReach = Math.max(68, canvas.width * 0.5 - safeMargin);
-        var wave = 0.62 * Math.sin(s * 0.0088) + 0.38 * Math.sin(s * 0.0175 + 0.85);
-        return canvas.width * 0.5 + wave * maxReach;
-      }
-
-      function getTrackSample(s) {
-        var y = canvas.height * 0.74 - (s - distance);
-        var x = getCurveX(s);
-        var eps = 2;
-        var y2 = canvas.height * 0.74 - (s + eps - distance);
-        var x2 = getCurveX(s + eps);
-        var tx = x2 - x;
-        var ty = y2 - y;
-        var len = Math.hypot(tx, ty) || 1;
-        return {
-          s: s,
-          x: x,
-          y: y,
-          nx: -ty / len,
-          ny: tx / len
-        };
-      }
-
-      var rawAx = 0;
-      var rawAy = 0;
-      var neutralAx = 0;
-      var neutralAy = 0;
-      var calibrated = false;
-      var sensorActive = false;
-
-      var lastAy = 0;
-      var jumpCooldown = 0;
-
-      var pointerActive = false;
-      var pointerDownTime = 0;
-      var pointerPos = null;
-
-      var player = {
-        laneOffset: 0,
-        r: 12,
-        lateralSpeed: 310,
-        maxForwardSpeed: 310,
-        maxBackwardSpeed: 200,
-        scale: 1,
-        z: 0,
-        vz: 0
+    // Ancho reducido del camino (pasillo estrecho)
+    function getPathBounds() {
+      const pathWidth = Math.min(170, canvas.width * 0.42);
+      const centerX = canvas.width / 2;
+      return {
+        left: centerX - pathWidth / 2,
+        right: centerX + pathWidth / 2,
+        width: pathWidth
       };
+    }
 
-      var entities = [];
-      var generatedUpToS = 60;
-      var score = 0;
-      var gameOver = false;
-      var falling = false;
-      var lastTime = performance.now();
+    let tiltX = 0;
+    let sensorActive = false;
+    let pointerTargetX = null;
 
-      function populateTrack() {
-        syncCanvasSize();
-        var targetS = distance + 1800;
-        var pw = getPathWidth();
-        var halfLane = Math.max(12, pw * 0.5 - 16);
+    const player = {
+      x: canvas.width / 2,
+      y: canvas.height * 0.72,
+      r: 15,
+      vx: 0,
+      lateralSpeed: 340,
+      scale: 1
+    };
 
-        while (generatedUpToS < targetS) {
-          generatedUpToS += 78;
-          var stepIndex = Math.round(generatedUpToS / 78);
-          var isHazard = (stepIndex % 3 === 0);
+    let trackScroll = 0;
+    let trackSpeed = 190;
+    let targets = [];
+    let spawnTimer = 0;
+    let score = 0;
+    let gameOver = false;
+    let falling = false;
+    let lastTime = performance.now();
 
-          if (isHazard) {
-            var w = Math.min(34, pw * 0.34);
-            var h = 15;
-            var maxOffset = Math.max(8, pw * 0.5 - w * 0.5 - 6);
-            var laneOffsetH = (Math.random() * 2 - 1) * maxOffset;
-            entities.push({
-              kind: "hazard",
-              s: generatedUpToS,
-              laneOffset: laneOffsetH,
-              w: w,
-              h: h,
-              collected: false
-            });
-          } else {
-            var laneOffsetT = (Math.random() * 2 - 1) * halfLane;
-            entities.push({
-              kind: "target",
-              s: generatedUpToS,
-              laneOffset: laneOffsetT,
-              r: 10,
-              collected: false
-            });
-          }
-        }
-      }
+    function resetGame() {
+      player.x = canvas.width / 2;
+      player.y = canvas.height * 0.72;
+      player.vx = 0;
+      player.scale = 1;
+      trackScroll = 0;
+      trackSpeed = 190;
+      targets = [];
+      spawnTimer = 0.25;
+      score = 0;
+      gameOver = false;
+      falling = false;
+      scoreEl.textContent = "0";
+      overlay.classList.remove("visible");
+      lastTime = performance.now();
+    }
 
-      function triggerJump() {
-        if (gameOver || falling) return;
-        if (player.z <= 1 && jumpCooldown <= 0) {
-          player.vz = 330;
-          jumpCooldown = 0.35;
-        }
-      }
+    restartBtn.addEventListener("click", resetGame);
 
-      function endRun(title) {
-        gameOver = true;
-        overTitleEl.textContent = title;
-        finalScoreEl.textContent = "Puntos: " + score;
-        overlay.classList.add("visible");
-      }
+    function handleMotion(e) {
+      const acc = e.accelerationIncludingGravity;
+      if (!acc) return;
+      const ax = acc.x || 0;
+      tiltX = Math.max(-1, Math.min(1, -ax / 4.2));
+    }
 
-      function resetGame() {
-        distance = 0;
-        player.laneOffset = 0;
-        player.scale = 1;
-        player.z = 0;
-        player.vz = 0;
-        jumpCooldown = 0;
-        entities = [];
-        generatedUpToS = 60;
-        score = 0;
-        gameOver = false;
-        falling = false;
-        calibrated = false;
-        scoreEl.textContent = "0";
-        overlay.classList.remove("visible");
-        populateTrack();
-        lastTime = performance.now();
-      }
-
-      restartBtn.addEventListener("click", resetGame);
-
-      function handleMotion(e) {
-        var acc = e.accelerationIncludingGravity;
-        if (!acc) return;
-        rawAx = acc.x || 0;
-        rawAy = acc.y || 0;
-
-        if (!calibrated) {
-          neutralAx = rawAx;
-          neutralAy = rawAy;
-          lastAy = rawAy;
-          calibrated = true;
-          return;
-        }
-
-        var deltaAy = rawAy - lastAy;
-        if (deltaAy > 6.2 || (e.acceleration && (e.acceleration.y || 0) > 8.0)) {
-          triggerJump();
-        }
-        lastAy = rawAy;
-      }
-
-      function enableSensors() {
-        try {
-          if (typeof DeviceMotionEvent !== "undefined" && typeof DeviceMotionEvent.requestPermission === "function") {
-            DeviceMotionEvent.requestPermission().then(function (res) {
-              if (res !== "granted") {
-                sensorBtn.textContent = "Permiso denegado";
-                return;
-              }
-              window.addEventListener("devicemotion", handleMotion);
-              calibrated = false;
-              sensorActive = true;
-              sensorBtn.textContent = "Sensor activo";
-            }).catch(function () {
-              sensorBtn.textContent = "Error de sensor";
-            });
+    async function enableSensors() {
+      try {
+        if (typeof DeviceMotionEvent !== "undefined" && typeof DeviceMotionEvent.requestPermission === "function") {
+          const res = await DeviceMotionEvent.requestPermission();
+          if (res !== "granted") {
+            sensorBtn.textContent = "Permiso denegado";
             return;
           }
-          window.addEventListener("devicemotion", handleMotion);
-          calibrated = false;
-          sensorActive = true;
-          sensorBtn.textContent = "Sensor activo";
-        } catch (err) {
-          sensorBtn.textContent = "Error de sensor";
         }
+        window.addEventListener("devicemotion", handleMotion);
+        sensorActive = true;
+        sensorBtn.textContent = "Sensor activo";
+      } catch (err) {
+        sensorBtn.textContent = "Error de sensor";
+      }
+    }
+
+    sensorBtn.addEventListener("click", enableSensors);
+
+    // Respaldo táctil en pantalla
+    canvas.addEventListener("pointerdown", (e) => {
+      const rect = canvas.getBoundingClientRect();
+      pointerTargetX = e.clientX - rect.left;
+    });
+    canvas.addEventListener("pointermove", (e) => {
+      if (pointerTargetX === null) return;
+      const rect = canvas.getBoundingClientRect();
+      pointerTargetX = e.clientX - rect.left;
+    });
+    window.addEventListener("pointerup", () => {
+      pointerTargetX = null;
+    });
+
+    function spawnTargetOnPath() {
+      const path = getPathBounds();
+      const margin = 22;
+      const minX = path.left + margin;
+      const maxX = path.right - margin;
+      const x = minX + Math.random() * Math.max(10, maxX - minX);
+      targets.push({
+        x,
+        y: -24,
+        r: 13
+      });
+    }
+
+    function triggerFall() {
+      if (falling) return;
+      falling = true;
+      player.vx = 0;
+    }
+
+    function update(dt) {
+      if (gameOver) return;
+
+      const path = getPathBounds();
+
+      // Animación de caída al salir del camino
+      if (falling) {
+        player.scale = Math.max(0, player.scale - dt * 2.4);
+        player.y += dt * 90;
+        if (player.scale <= 0.05) {
+          gameOver = true;
+          overTitleEl.textContent = "¡Te caíste del camino!";
+          finalScoreEl.textContent = "Puntos: " + score;
+          overlay.classList.add("visible");
+        }
+        return;
       }
 
-      sensorBtn.addEventListener("click", enableSensors);
+      // El camino avanza de forma continua y acelera suavemente
+      trackSpeed = 190 + Math.min(180, score * 4);
+      trackScroll = (trackScroll + trackSpeed * dt) % 48;
 
-      canvas.addEventListener("pointerdown", function (e) {
-        var rect = canvas.getBoundingClientRect();
-        pointerActive = true;
-        pointerDownTime = performance.now();
-        pointerPos = { x: e.clientX - rect.left, y: e.clientY - rect.top };
-      });
-      canvas.addEventListener("pointermove", function (e) {
-        if (!pointerActive) return;
-        var rect = canvas.getBoundingClientRect();
-        pointerPos = { x: e.clientX - rect.left, y: e.clientY - rect.top };
-      });
-      window.addEventListener("pointerup", function () {
-        if (pointerActive && performance.now() - pointerDownTime < 180) {
-          triggerJump();
-        }
-        pointerActive = false;
-        pointerPos = null;
-      });
-
-      function update(dt) {
-        if (gameOver) return;
-
-        populateTrack();
-
-        if (jumpCooldown > 0) jumpCooldown -= dt;
-
-        if (player.z > 0 || player.vz > 0) {
-          player.z += player.vz * dt;
-          player.vz -= 920 * dt;
-          if (player.z <= 0) {
-            player.z = 0;
-            player.vz = 0;
-          }
-        }
-
-        var pw = getPathWidth();
-        var halfWidth = pw * 0.5;
-
-        if (falling) {
-          player.scale = Math.max(0, player.scale - dt * 2.4);
-          if (player.scale <= 0.05) {
-            endRun("¡Te caíste del camino!");
-          }
-          return;
-        }
-
-        var tiltX = 0;
-        var moveFactor = 0;
-
-        if (sensorActive && calibrated) {
-          var dxTilt = rawAx - neutralAx;
-          var dyTilt = rawAy - neutralAy;
-
-          if (Math.abs(dxTilt) > 0.6) {
-            tiltX = Math.max(-1, Math.min(1, -dxTilt / 3.8));
-          }
-
-          var pitchValue = -dyTilt;
-          if (pitchValue > 0.7) {
-            moveFactor = Math.min(1, (pitchValue - 0.7) / 3.8);
-          } else if (pitchValue < -0.7) {
-            moveFactor = Math.max(-1, (pitchValue + 0.7) / 3.8);
-          }
-        } else if (pointerActive && pointerPos) {
-          var sampleNow = getTrackSample(distance);
-          var currentWorldX = sampleNow.x + sampleNow.nx * player.laneOffset;
-          var diffX = pointerPos.x - currentWorldX;
-          tiltX = Math.max(-1, Math.min(1, diffX / 65));
-          moveFactor = pointerPos.y < sampleNow.y ? 0.85 : -0.7;
-        }
-
-        player.laneOffset += tiltX * player.lateralSpeed * dt;
-
-        if (Math.abs(player.laneOffset) > halfWidth) {
-          falling = true;
-          return;
-        }
-
-        var travelSpeed = 0;
-        if (moveFactor > 0) {
-          travelSpeed = moveFactor * (player.maxForwardSpeed + Math.min(110, score * 2.5));
-        } else if (moveFactor < 0) {
-          travelSpeed = moveFactor * player.maxBackwardSpeed;
-        }
-
-        if (Math.abs(travelSpeed) > 1) {
-          distance = Math.max(0, distance + travelSpeed * dt);
-          populateTrack();
-        }
-
-        var isAirborne = player.z > 14;
-
-        for (var i = 0; i < entities.length; i++) {
-          var ent = entities[i];
-          if (ent.collected) continue;
-
-          var ds = Math.abs(ent.s - distance);
-          if (ds > 30) continue;
-
-          var dl = Math.abs(ent.laneOffset - player.laneOffset);
-
-          if (ent.kind === "target") {
-            var hitDist = player.r + ent.r + 4;
-            if (ds * ds + dl * dl <= hitDist * hitDist) {
-              ent.collected = true;
-              score += 1;
-              scoreEl.textContent = score;
-            }
-          } else if (ent.kind === "hazard") {
-            if (!isAirborne && ds < (ent.h * 0.5 + player.r * 0.75) && dl < (ent.w * 0.5 + player.r * 0.75)) {
-              endRun("¡Chocaste con un obstáculo!");
-              return;
-            }
-          }
-        }
+      // Movimiento lateral para dirigir al personaje hacia los objetivos del camino
+      if (pointerTargetX !== null) {
+        const diff = pointerTargetX - player.x;
+        player.vx = Math.max(-player.lateralSpeed, Math.min(player.lateralSpeed, diff * 7));
+      } else if (sensorActive) {
+        const deadzone = 0.08;
+        const mx = Math.abs(tiltX) > deadzone ? tiltX : 0;
+        player.vx = mx * player.lateralSpeed;
+      } else {
+        player.vx *= 0.85;
       }
 
-      function draw() {
-        syncCanvasSize();
-        ctx.fillStyle = "#090d16";
-        ctx.fillRect(0, 0, canvas.width, canvas.height);
+      player.x += player.vx * dt;
 
-        var pw = getPathWidth();
-        var halfW = pw * 0.5;
+      // Si el centro del jugador sale de los bordes del camino, cae
+      if (player.x < path.left || player.x > path.right) {
+        triggerFall();
+        return;
+      }
 
-        var startS = Math.max(0, distance - 260);
-        var endS = distance + canvas.height + 260;
-        var stepS = 8;
+      // Genera objetivos a lo largo del camino que avanza hacia el jugador
+      spawnTimer -= dt;
+      if (spawnTimer <= 0) {
+        spawnTargetOnPath();
+        spawnTimer = Math.max(0.42, 0.95 - score * 0.01);
+      }
 
-        var samples = [];
-        for (var s = startS; s <= endS; s += stepS) {
-          samples.push(getTrackSample(s));
+      for (let i = targets.length - 1; i >= 0; i--) {
+        const t = targets[i];
+        t.y += trackSpeed * dt;
+
+        const dx = player.x - t.x;
+        const dy = player.y - t.y;
+        const distSq = dx * dx + dy * dy;
+        const hitR = player.r + t.r;
+
+        if (distSq <= hitR * hitR) {
+          score += 1;
+          scoreEl.textContent = score;
+          targets.splice(i, 1);
+          continue;
         }
 
-        if (samples.length > 1) {
-          ctx.fillStyle = "#1e293b";
-          ctx.beginPath();
-          var first = samples[0];
-          ctx.moveTo(first.x - first.nx * halfW, first.y - first.ny * halfW);
-          for (var i = 1; i < samples.length; i++) {
-            var pt = samples[i];
-            ctx.lineTo(pt.x - pt.nx * halfW, pt.y - pt.ny * halfW);
-          }
-          for (var j = samples.length - 1; j >= 0; j--) {
-            var ptR = samples[j];
-            ctx.lineTo(ptR.x + ptR.nx * halfW, ptR.y + ptR.ny * halfW);
-          }
-          ctx.closePath();
-          ctx.fill();
+        if (t.y > canvas.height + t.r) {
+          targets.splice(i, 1);
         }
+      }
+    }
 
-        ctx.strokeStyle = "rgba(148, 163, 184, 0.25)";
-        ctx.lineWidth = 2;
-        var rungStep = 40;
-        var firstRung = Math.floor(startS / rungStep) * rungStep;
-        for (var rs = firstRung; rs <= endS; rs += rungStep) {
-          if (rs < 0) continue;
-          var rPt = getTrackSample(rs);
-          ctx.beginPath();
-          ctx.moveTo(rPt.x - rPt.nx * (halfW - 5), rPt.y - rPt.ny * (halfW - 5));
-          ctx.lineTo(rPt.x + rPt.nx * (halfW - 5), rPt.y + rPt.ny * (halfW - 5));
-          ctx.stroke();
-        }
+    function draw() {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
 
-        ctx.strokeStyle = "#f59e0b";
-        ctx.lineWidth = 4;
-        if (samples.length > 1) {
-          ctx.beginPath();
-          ctx.moveTo(samples[0].x - samples[0].nx * halfW, samples[0].y - samples[0].ny * halfW);
-          for (var k =
+      const path = getPathBounds();
+
+      // Superficie del camino estrecho
+      ctx.fillStyle = "#1e293b";
+      ctx.fillRect(path.left, 0, path.width, canvas.height);
+
+      // Líneas transversales que muestran el avance del camino
+      ctx.strokeStyle = "rgba(148, 163, 184, 0.22)";
+      ctx.lineWidth = 2;
+      for (let y = -48 + trackScroll; y < canvas.height + 48; y += 48) {
+        ctx.beginPath();
+        ctx.moveTo(path.left + 8, y);
+        ctx.lineTo(path.right - 8, y);
+        ctx.stroke();
+      }
+
+      // Bordes laterales marcados del camino (peligro de caída)
+      ctx.strokeStyle = "#f59e0b";
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.moveTo(path.left, 0);
+      ctx.lineTo(path.left, canvas.height);
+      ctx.moveTo(path.right, 0);
+      ctx.lineTo(path.right, canvas.height);
+      ctx.stroke();
+
+      // Objetivos en el camino
+      for (const t of targets) {
+        ctx.fillStyle = "#22c55e";
+        ctx.beginPath();
+        ctx.arc(t.x, t.y, t.r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Jugador
+      ctx.save();
+      ctx.translate(player.x, player.y);
+      ctx.scale(player.scale, player.scale);
+      ctx.fillStyle = "#38bdf8";
+      ctx.beginPath();
+      ctx.arc(0, 0, player.r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    function loop(now) {
+      const dt = Math.min(0.05, (now - lastTime) / 1000);
+      lastTime = now;
+      update(dt);
+      draw();
+      requestAnimationFrame(loop);
+    }
+
+    requestAnimationFrame(loop);
+  </script>
+</body>
+</html>
