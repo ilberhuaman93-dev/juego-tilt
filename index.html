@@ -3,18 +3,15 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>Camino Muy Curvo - Tilt</title>
+  <title>Camino Curvo - Tilt</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; touch-action: none; }
-    body {
+    html, body {
+      width: 100%;
+      height: 100%;
       background: #090d16;
       color: #f8fafc;
       font-family: system-ui, -apple-system, sans-serif;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      min-height: 100vh;
       overflow: hidden;
     }
     #hud {
@@ -50,10 +47,13 @@
       pointer-events: auto;
     }
     button:active { transform: scale(0.97); }
-    canvas {
+    #game {
       display: block;
-      background: #090d16;
-      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+      width: 100%;
+      max-width: 480px;
+      height: 100%;
+      margin: 0 auto;
+      background: #0f172a;
     }
     #overlay {
       position: fixed;
@@ -86,469 +86,381 @@
   </div>
 
   <script>
-    const canvas = document.getElementById("game");
-    const ctx = canvas.getContext("2d");
-    const scoreEl = document.getElementById("score");
-    const sensorBtn = document.getElementById("sensorBtn");
-    const overlay = document.getElementById("overlay");
-    const overTitleEl = document.getElementById("overTitle");
-    const finalScoreEl = document.getElementById("finalScore");
-    const restartBtn = document.getElementById("restartBtn");
+    (function () {
+      var canvas = document.getElementById("game");
+      var ctx = canvas.getContext("2d");
+      var scoreEl = document.getElementById("score");
+      var sensorBtn = document.getElementById("sensorBtn");
+      var overlay = document.getElementById("overlay");
+      var overTitleEl = document.getElementById("overTitle");
+      var finalScoreEl = document.getElementById("finalScore");
+      var restartBtn = document.getElementById("restartBtn");
 
-    function resizeCanvas() {
-      const w = Math.max(280, Math.min(window.innerWidth || 360, 480));
-      const h = Math.max(480, window.innerHeight || 720);
-      canvas.width = w;
-      canvas.height = h;
-    }
-    resizeCanvas();
-    window.addEventListener("resize", resizeCanvas);
-
-    function drawRoundedRect(x, y, w, h, r) {
-      const radius = Math.min(r, w / 2, h / 2);
-      ctx.beginPath();
-      ctx.moveTo(x + radius, y);
-      ctx.lineTo(x + w - radius, y);
-      ctx.quadraticCurveTo(x + w, y, x + w, y + radius);
-      ctx.lineTo(x + w, y + h - radius);
-      ctx.quadraticCurveTo(x + w, y + h, x + w - radius, y + h);
-      ctx.lineTo(x + radius, y + h);
-      ctx.quadraticCurveTo(x, y + h, x, y + h - radius);
-      ctx.lineTo(x, y + radius);
-      ctx.quadraticCurveTo(x, y, x + radius, y);
-      ctx.closePath();
-      ctx.fill();
-    }
-
-    function getPathWidth() {
-      return Math.max(86, Math.min(112, canvas.width * 0.28));
-    }
-
-    let distance = 0;
-
-    function getCurveX(s) {
-      const pw = getPathWidth();
-      const safeMargin = pw * 0.5 + 16;
-      const maxReach = Math.max(70, canvas.width * 0.5 - safeMargin);
-
-      const wave =
-        0.62 * Math.sin(s * 0.0088) +
-        0.38 * Math.sin(s * 0.0175 + 0.85);
-
-      return canvas.width / 2 + wave * maxReach;
-    }
-
-    function getTrackSample(s) {
-      const y = canvas.height * 0.74 - (s - distance);
-      const x = getCurveX(s);
-
-      const eps = 2;
-      const y2 = canvas.height * 0.74 - (s + eps - distance);
-      const x2 = getCurveX(s + eps);
-
-      const tx = x2 - x;
-      const ty = y2 - y;
-      const len = Math.hypot(tx, ty) || 1;
-      const nx = -ty / len;
-      const ny = tx / len;
-
-      return { s, x, y, nx, ny };
-    }
-
-    let rawAx = 0;
-    let rawAy = 0;
-    let neutralAx = 0;
-    let neutralAy = 0;
-    let calibrated = false;
-    let sensorActive = false;
-
-    let lastAy = 0;
-    let jumpCooldown = 0;
-
-    let pointerActive = false;
-    let pointerDownTime = 0;
-    let pointerPos = null;
-
-    const player = {
-      laneOffset: 0,
-      r: 12,
-      lateralSpeed: 310,
-      maxForwardSpeed: 310,
-      maxBackwardSpeed: 200,
-      scale: 1,
-      z: 0,
-      vz: 0
-    };
-
-    let entities = [];
-    let generatedUpToS = 60;
-    let score = 0;
-    let gameOver = false;
-    let falling = false;
-    let lastTime = performance.now();
-
-    function populateTrack() {
-      const targetS = distance + 1800;
-      const pw = getPathWidth();
-      const halfLane = Math.max(12, pw * 0.5 - 16);
-
-      while (generatedUpToS < targetS) {
-        generatedUpToS += 78;
-        const stepIndex = Math.round(generatedUpToS / 78);
-        const isHazard = stepIndex % 3 === 0;
-
-        if (isHazard) {
-          const w = Math.min(34, pw * 0.34);
-          const h = 15;
-          const maxOffset = Math.max(8, pw * 0.5 - w * 0.5 - 6);
-          const laneOffset = (Math.random() * 2 - 1) * maxOffset;
-          entities.push({
-            kind: "hazard",
-            s: generatedUpToS,
-            laneOffset,
-            w,
-            h,
-            collected: false
-          });
-        } else {
-          const laneOffset = (Math.random() * 2 - 1) * halfLane;
-          entities.push({
-            kind: "target",
-            s: generatedUpToS,
-            laneOffset,
-            r: 10,
-            collected: false
-          });
+      function syncCanvasSize() {
+        var rect = canvas.getBoundingClientRect();
+        var w = Math.round(rect.width) || Math.min(window.innerWidth || 360, 480);
+        var h = Math.round(rect.height) || (window.innerHeight || 720);
+        if (canvas.width !== w || canvas.height !== h) {
+          canvas.width = w;
+          canvas.height = h;
         }
       }
-    }
+      syncCanvasSize();
+      window.addEventListener("resize", syncCanvasSize);
 
-    function triggerJump() {
-      if (gameOver || falling) return;
-      if (player.z <= 1 && jumpCooldown <= 0) {
-        player.vz = 330;
-        jumpCooldown = 0.35;
-      }
-    }
-
-    function endRun(title) {
-      gameOver = true;
-      overTitleEl.textContent = title;
-      finalScoreEl.textContent = "Puntos: " + score;
-      overlay.classList.add("visible");
-    }
-
-    function resetGame() {
-      distance = 0;
-      player.laneOffset = 0;
-      player.scale = 1;
-      player.z = 0;
-      player.vz = 0;
-      jumpCooldown = 0;
-      entities = [];
-      generatedUpToS = 60;
-      score = 0;
-      gameOver = false;
-      falling = false;
-      calibrated = false;
-      scoreEl.textContent = "0";
-      overlay.classList.remove("visible");
-      populateTrack();
-      lastTime = performance.now();
-    }
-
-    restartBtn.addEventListener("click", resetGame);
-
-    function handleMotion(e) {
-      const acc = e.accelerationIncludingGravity;
-      if (!acc) return;
-      rawAx = acc.x || 0;
-      rawAy = acc.y || 0;
-
-      if (!calibrated) {
-        neutralAx = rawAx;
-        neutralAy = rawAy;
-        lastAy = rawAy;
-        calibrated = true;
-        return;
+      function getPathWidth() {
+        return Math.max(84, Math.min(110, canvas.width * 0.28));
       }
 
-      const deltaAy = rawAy - lastAy;
-      if (deltaAy > 6.2 || (e.acceleration && (e.acceleration.y || 0) > 8.0)) {
-        triggerJump();
-      }
-      lastAy = rawAy;
-    }
+      var distance = 0;
 
-    async function enableSensors() {
-      try {
-        if (typeof DeviceMotionEvent !== "undefined" && typeof DeviceMotionEvent.requestPermission === "function") {
-          const res = await DeviceMotionEvent.requestPermission();
-          if (res !== "granted") {
-            sensorBtn.textContent = "Permiso denegado";
-            return;
+      function getCurveX(s) {
+        var pw = getPathWidth();
+        var safeMargin = pw * 0.5 + 16;
+        var maxReach = Math.max(68, canvas.width * 0.5 - safeMargin);
+        var wave = 0.62 * Math.sin(s * 0.0088) + 0.38 * Math.sin(s * 0.0175 + 0.85);
+        return canvas.width * 0.5 + wave * maxReach;
+      }
+
+      function getTrackSample(s) {
+        var y = canvas.height * 0.74 - (s - distance);
+        var x = getCurveX(s);
+        var eps = 2;
+        var y2 = canvas.height * 0.74 - (s + eps - distance);
+        var x2 = getCurveX(s + eps);
+        var tx = x2 - x;
+        var ty = y2 - y;
+        var len = Math.hypot(tx, ty) || 1;
+        return {
+          s: s,
+          x: x,
+          y: y,
+          nx: -ty / len,
+          ny: tx / len
+        };
+      }
+
+      var rawAx = 0;
+      var rawAy = 0;
+      var neutralAx = 0;
+      var neutralAy = 0;
+      var calibrated = false;
+      var sensorActive = false;
+
+      var lastAy = 0;
+      var jumpCooldown = 0;
+
+      var pointerActive = false;
+      var pointerDownTime = 0;
+      var pointerPos = null;
+
+      var player = {
+        laneOffset: 0,
+        r: 12,
+        lateralSpeed: 310,
+        maxForwardSpeed: 310,
+        maxBackwardSpeed: 200,
+        scale: 1,
+        z: 0,
+        vz: 0
+      };
+
+      var entities = [];
+      var generatedUpToS = 60;
+      var score = 0;
+      var gameOver = false;
+      var falling = false;
+      var lastTime = performance.now();
+
+      function populateTrack() {
+        syncCanvasSize();
+        var targetS = distance + 1800;
+        var pw = getPathWidth();
+        var halfLane = Math.max(12, pw * 0.5 - 16);
+
+        while (generatedUpToS < targetS) {
+          generatedUpToS += 78;
+          var stepIndex = Math.round(generatedUpToS / 78);
+          var isHazard = (stepIndex % 3 === 0);
+
+          if (isHazard) {
+            var w = Math.min(34, pw * 0.34);
+            var h = 15;
+            var maxOffset = Math.max(8, pw * 0.5 - w * 0.5 - 6);
+            var laneOffsetH = (Math.random() * 2 - 1) * maxOffset;
+            entities.push({
+              kind: "hazard",
+              s: generatedUpToS,
+              laneOffset: laneOffsetH,
+              w: w,
+              h: h,
+              collected: false
+            });
+          } else {
+            var laneOffsetT = (Math.random() * 2 - 1) * halfLane;
+            entities.push({
+              kind: "target",
+              s: generatedUpToS,
+              laneOffset: laneOffsetT,
+              r: 10,
+              collected: false
+            });
           }
         }
-        window.addEventListener("devicemotion", handleMotion);
+      }
+
+      function triggerJump() {
+        if (gameOver || falling) return;
+        if (player.z <= 1 && jumpCooldown <= 0) {
+          player.vz = 330;
+          jumpCooldown = 0.35;
+        }
+      }
+
+      function endRun(title) {
+        gameOver = true;
+        overTitleEl.textContent = title;
+        finalScoreEl.textContent = "Puntos: " + score;
+        overlay.classList.add("visible");
+      }
+
+      function resetGame() {
+        distance = 0;
+        player.laneOffset = 0;
+        player.scale = 1;
+        player.z = 0;
+        player.vz = 0;
+        jumpCooldown = 0;
+        entities = [];
+        generatedUpToS = 60;
+        score = 0;
+        gameOver = false;
+        falling = false;
         calibrated = false;
-        sensorActive = true;
-        sensorBtn.textContent = "Sensor activo";
-      } catch (err) {
-        sensorBtn.textContent = "Error de sensor";
-      }
-    }
-
-    sensorBtn.addEventListener("click", enableSensors);
-
-    canvas.addEventListener("pointerdown", (e) => {
-      const rect = canvas.getBoundingClientRect();
-      pointerActive = true;
-      pointerDownTime = performance.now();
-      pointerPos = { x: e.clientX - rect.left, y: e.clientY - rect.top };
-    });
-    canvas.addEventListener("pointermove", (e) => {
-      if (!pointerActive) return;
-      const rect = canvas.getBoundingClientRect();
-      pointerPos = { x: e.clientX - rect.left, y: e.clientY - rect.top };
-    });
-    window.addEventListener("pointerup", () => {
-      if (pointerActive && performance.now() - pointerDownTime < 180) {
-        triggerJump();
-      }
-      pointerActive = false;
-      pointerPos = null;
-    });
-
-    function update(dt) {
-      if (gameOver) return;
-
-      populateTrack();
-
-      if (jumpCooldown > 0) jumpCooldown -= dt;
-
-      if (player.z > 0 || player.vz > 0) {
-        player.z += player.vz * dt;
-        player.vz -= 920 * dt;
-        if (player.z <= 0) {
-          player.z = 0;
-          player.vz = 0;
-        }
-      }
-
-      const pw = getPathWidth();
-      const halfWidth = pw * 0.5;
-
-      if (falling) {
-        player.scale = Math.max(0, player.scale - dt * 2.4);
-        if (player.scale <= 0.05) {
-          endRun("¡Te caíste del camino!");
-        }
-        return;
-      }
-
-      let tiltX = 0;
-      let moveFactor = 0;
-
-      if (sensorActive && calibrated) {
-        const dxTilt = rawAx - neutralAx;
-        const dyTilt = rawAy - neutralAy;
-
-        const deadzoneX = 0.6;
-        if (Math.abs(dxTilt) > deadzoneX) {
-          tiltX = Math.max(-1, Math.min(1, -dxTilt / 3.8));
-        }
-
-        const deadzonePitch = 0.7;
-        const pitchValue = -dyTilt;
-        if (pitchValue > deadzonePitch) {
-          moveFactor = Math.min(1, (pitchValue - deadzonePitch) / 3.8);
-        } else if (pitchValue < -deadzonePitch) {
-          moveFactor = Math.max(-1, (pitchValue + deadzonePitch) / 3.8);
-        }
-      } else if (pointerActive && pointerPos) {
-        const sampleNow = getTrackSample(distance);
-        const currentWorldX = sampleNow.x + sampleNow.nx * player.laneOffset;
-        const diffX = pointerPos.x - currentWorldX;
-        tiltX = Math.max(-1, Math.min(1, diffX / 65));
-        moveFactor = pointerPos.y < sampleNow.y ? 0.85 : -0.7;
-      }
-
-      player.laneOffset += tiltX * player.lateralSpeed * dt;
-
-      if (Math.abs(player.laneOffset) > halfWidth) {
-        falling = true;
-        return;
-      }
-
-      let travelSpeed = 0;
-      if (moveFactor > 0) {
-        travelSpeed = moveFactor * (player.maxForwardSpeed + Math.min(110, score * 2.5));
-      } else if (moveFactor < 0) {
-        travelSpeed = moveFactor * player.maxBackwardSpeed;
-      }
-
-      if (Math.abs(travelSpeed) > 1) {
-        distance = Math.max(0, distance + travelSpeed * dt);
+        scoreEl.textContent = "0";
+        overlay.classList.remove("visible");
         populateTrack();
+        lastTime = performance.now();
       }
 
-      const isAirborne = player.z > 14;
+      restartBtn.addEventListener("click", resetGame);
 
-      for (let i = 0; i < entities.length; i++) {
-        const ent = entities[i];
-        if (ent.collected) continue;
+      function handleMotion(e) {
+        var acc = e.accelerationIncludingGravity;
+        if (!acc) return;
+        rawAx = acc.x || 0;
+        rawAy = acc.y || 0;
 
-        const ds = Math.abs(ent.s - distance);
-        if (ds > 30) continue;
+        if (!calibrated) {
+          neutralAx = rawAx;
+          neutralAy = rawAy;
+          lastAy = rawAy;
+          calibrated = true;
+          return;
+        }
 
-        const dl = Math.abs(ent.laneOffset - player.laneOffset);
+        var deltaAy = rawAy - lastAy;
+        if (deltaAy > 6.2 || (e.acceleration && (e.acceleration.y || 0) > 8.0)) {
+          triggerJump();
+        }
+        lastAy = rawAy;
+      }
 
-        if (ent.kind === "target") {
-          const hitDist = player.r + ent.r + 4;
-          if (ds * ds + dl * dl <= hitDist * hitDist) {
-            ent.collected = true;
-            score += 1;
-            scoreEl.textContent = score;
-          }
-        } else if (ent.kind === "hazard") {
-          if (!isAirborne && ds < (ent.h * 0.5 + player.r * 0.75) && dl < (ent.w * 0.5 + player.r * 0.75)) {
-            endRun("¡Chocaste con un obstáculo!");
+      function enableSensors() {
+        try {
+          if (typeof DeviceMotionEvent !== "undefined" && typeof DeviceMotionEvent.requestPermission === "function") {
+            DeviceMotionEvent.requestPermission().then(function (res) {
+              if (res !== "granted") {
+                sensorBtn.textContent = "Permiso denegado";
+                return;
+              }
+              window.addEventListener("devicemotion", handleMotion);
+              calibrated = false;
+              sensorActive = true;
+              sensorBtn.textContent = "Sensor activo";
+            }).catch(function () {
+              sensorBtn.textContent = "Error de sensor";
+            });
             return;
           }
+          window.addEventListener("devicemotion", handleMotion);
+          calibrated = false;
+          sensorActive = true;
+          sensorBtn.textContent = "Sensor activo";
+        } catch (err) {
+          sensorBtn.textContent = "Error de sensor";
         }
       }
-    }
 
-    function draw() {
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      sensorBtn.addEventListener("click", enableSensors);
 
-      const pw = getPathWidth();
-      const halfW = pw * 0.5;
+      canvas.addEventListener("pointerdown", function (e) {
+        var rect = canvas.getBoundingClientRect();
+        pointerActive = true;
+        pointerDownTime = performance.now();
+        pointerPos = { x: e.clientX - rect.left, y: e.clientY - rect.top };
+      });
+      canvas.addEventListener("pointermove", function (e) {
+        if (!pointerActive) return;
+        var rect = canvas.getBoundingClientRect();
+        pointerPos = { x: e.clientX - rect.left, y: e.clientY - rect.top };
+      });
+      window.addEventListener("pointerup", function () {
+        if (pointerActive && performance.now() - pointerDownTime < 180) {
+          triggerJump();
+        }
+        pointerActive = false;
+        pointerPos = null;
+      });
 
-      const startS = Math.max(0, distance - 260);
-      const endS = distance + canvas.height + 260;
-      const stepS = 8;
+      function update(dt) {
+        if (gameOver) return;
 
-      const samples = [];
-      for (let s = startS; s <= endS; s += stepS) {
-        samples.push(getTrackSample(s));
+        populateTrack();
+
+        if (jumpCooldown > 0) jumpCooldown -= dt;
+
+        if (player.z > 0 || player.vz > 0) {
+          player.z += player.vz * dt;
+          player.vz -= 920 * dt;
+          if (player.z <= 0) {
+            player.z = 0;
+            player.vz = 0;
+          }
+        }
+
+        var pw = getPathWidth();
+        var halfWidth = pw * 0.5;
+
+        if (falling) {
+          player.scale = Math.max(0, player.scale - dt * 2.4);
+          if (player.scale <= 0.05) {
+            endRun("¡Te caíste del camino!");
+          }
+          return;
+        }
+
+        var tiltX = 0;
+        var moveFactor = 0;
+
+        if (sensorActive && calibrated) {
+          var dxTilt = rawAx - neutralAx;
+          var dyTilt = rawAy - neutralAy;
+
+          if (Math.abs(dxTilt) > 0.6) {
+            tiltX = Math.max(-1, Math.min(1, -dxTilt / 3.8));
+          }
+
+          var pitchValue = -dyTilt;
+          if (pitchValue > 0.7) {
+            moveFactor = Math.min(1, (pitchValue - 0.7) / 3.8);
+          } else if (pitchValue < -0.7) {
+            moveFactor = Math.max(-1, (pitchValue + 0.7) / 3.8);
+          }
+        } else if (pointerActive && pointerPos) {
+          var sampleNow = getTrackSample(distance);
+          var currentWorldX = sampleNow.x + sampleNow.nx * player.laneOffset;
+          var diffX = pointerPos.x - currentWorldX;
+          tiltX = Math.max(-1, Math.min(1, diffX / 65));
+          moveFactor = pointerPos.y < sampleNow.y ? 0.85 : -0.7;
+        }
+
+        player.laneOffset += tiltX * player.lateralSpeed * dt;
+
+        if (Math.abs(player.laneOffset) > halfWidth) {
+          falling = true;
+          return;
+        }
+
+        var travelSpeed = 0;
+        if (moveFactor > 0) {
+          travelSpeed = moveFactor * (player.maxForwardSpeed + Math.min(110, score * 2.5));
+        } else if (moveFactor < 0) {
+          travelSpeed = moveFactor * player.maxBackwardSpeed;
+        }
+
+        if (Math.abs(travelSpeed) > 1) {
+          distance = Math.max(0, distance + travelSpeed * dt);
+          populateTrack();
+        }
+
+        var isAirborne = player.z > 14;
+
+        for (var i = 0; i < entities.length; i++) {
+          var ent = entities[i];
+          if (ent.collected) continue;
+
+          var ds = Math.abs(ent.s - distance);
+          if (ds > 30) continue;
+
+          var dl = Math.abs(ent.laneOffset - player.laneOffset);
+
+          if (ent.kind === "target") {
+            var hitDist = player.r + ent.r + 4;
+            if (ds * ds + dl * dl <= hitDist * hitDist) {
+              ent.collected = true;
+              score += 1;
+              scoreEl.textContent = score;
+            }
+          } else if (ent.kind === "hazard") {
+            if (!isAirborne && ds < (ent.h * 0.5 + player.r * 0.75) && dl < (ent.w * 0.5 + player.r * 0.75)) {
+              endRun("¡Chocaste con un obstáculo!");
+              return;
+            }
+          }
+        }
       }
 
-      if (samples.length > 1) {
-        ctx.fillStyle = "#1e293b";
-        ctx.beginPath();
-        const first = samples[0];
-        ctx.moveTo(first.x - first.nx * halfW, first.y - first.ny * halfW);
-        for (let i = 1; i < samples.length; i++) {
-          const pt = samples[i];
-          ctx.lineTo(pt.x - pt.nx * halfW, pt.y - pt.ny * halfW);
+      function draw() {
+        syncCanvasSize();
+        ctx.fillStyle = "#090d16";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+        var pw = getPathWidth();
+        var halfW = pw * 0.5;
+
+        var startS = Math.max(0, distance - 260);
+        var endS = distance + canvas.height + 260;
+        var stepS = 8;
+
+        var samples = [];
+        for (var s = startS; s <= endS; s += stepS) {
+          samples.push(getTrackSample(s));
         }
-        for (let i = samples.length - 1; i >= 0; i--) {
-          const pt = samples[i];
-          ctx.lineTo(pt.x + pt.nx * halfW, pt.y + pt.ny * halfW);
-        }
-        ctx.closePath();
-        ctx.fill();
-      }
 
-      ctx.strokeStyle = "rgba(148, 163, 184, 0.22)";
-      ctx.lineWidth = 2;
-      const rungStep = 40;
-      const firstRung = Math.floor(startS / rungStep) * rungStep;
-      for (let s = firstRung; s <= endS; s += rungStep) {
-        if (s < 0) continue;
-        const pt = getTrackSample(s);
-        ctx.beginPath();
-        ctx.moveTo(pt.x - pt.nx * (halfW - 5), pt.y - pt.ny * (halfW - 5));
-        ctx.lineTo(pt.x + pt.nx * (halfW - 5), pt.y + pt.ny * (halfW - 5));
-        ctx.stroke();
-      }
-
-      ctx.strokeStyle = "#f59e0b";
-      ctx.lineWidth = 4;
-      if (samples.length > 1) {
-        ctx.beginPath();
-        ctx.moveTo(samples[0].x - samples[0].nx * halfW, samples[0].y - samples[0].ny * halfW);
-        for (let i = 1; i < samples.length; i++) {
-          const pt = samples[i];
-          ctx.lineTo(pt.x - pt.nx * halfW, pt.y - pt.ny * halfW);
-        }
-        ctx.stroke();
-
-        ctx.beginPath();
-        ctx.moveTo(samples[0].x + samples[0].nx * halfW, samples[0].y + samples[0].ny * halfW);
-        for (let i = 1; i < samples.length; i++) {
-          const pt = samples[i];
-          ctx.lineTo(pt.x + pt.nx * halfW, pt.y + pt.ny * halfW);
-        }
-        ctx.stroke();
-      }
-
-      for (let i = 0; i < entities.length; i++) {
-        const ent = entities[i];
-        if (ent.collected) continue;
-        if (ent.s < startS || ent.s > endS) continue;
-
-        const pt = getTrackSample(ent.s);
-        const wx = pt.x + pt.nx * ent.laneOffset;
-        const wy = pt.y + pt.ny * ent.laneOffset;
-
-        if (ent.kind === "target") {
-          ctx.fillStyle = "#22c55e";
+        if (samples.length > 1) {
+          ctx.fillStyle = "#1e293b";
           ctx.beginPath();
-          ctx.arc(wx, wy, ent.r, 0, Math.PI * 2);
+          var first = samples[0];
+          ctx.moveTo(first.x - first.nx * halfW, first.y - first.ny * halfW);
+          for (var i = 1; i < samples.length; i++) {
+            var pt = samples[i];
+            ctx.lineTo(pt.x - pt.nx * halfW, pt.y - pt.ny * halfW);
+          }
+          for (var j = samples.length - 1; j >= 0; j--) {
+            var ptR = samples[j];
+            ctx.lineTo(ptR.x + ptR.nx * halfW, ptR.y + ptR.ny * halfW);
+          }
+          ctx.closePath();
           ctx.fill();
-        } else if (ent.kind === "hazard") {
-          ctx.save();
-          ctx.translate(wx, wy);
-          const angle = Math.atan2(pt.ny, pt.nx);
-          ctx.rotate(angle);
-          ctx.fillStyle = "#ef4444";
-          drawRoundedRect(-ent.w / 2, -ent.h / 2, ent.w, ent.h, 4);
-          ctx.restore();
         }
-      }
 
-      const pSample = getTrackSample(distance);
-      const px = pSample.x + pSample.nx * player.laneOffset;
-      const py = pSample.y + pSample.ny * player.laneOffset;
-      const jumpScale = 1 + Math.min(0.45, player.z * 0.008);
+        ctx.strokeStyle = "rgba(148, 163, 184, 0.25)";
+        ctx.lineWidth = 2;
+        var rungStep = 40;
+        var firstRung = Math.floor(startS / rungStep) * rungStep;
+        for (var rs = firstRung; rs <= endS; rs += rungStep) {
+          if (rs < 0) continue;
+          var rPt = getTrackSample(rs);
+          ctx.beginPath();
+          ctx.moveTo(rPt.x - rPt.nx * (halfW - 5), rPt.y - rPt.ny * (halfW - 5));
+          ctx.lineTo(rPt.x + rPt.nx * (halfW - 5), rPt.y + rPt.ny * (halfW - 5));
+          ctx.stroke();
+        }
 
-      ctx.save();
-      ctx.translate(px, py);
-      ctx.scale(player.scale, player.scale);
-
-      ctx.fillStyle = "rgba(0, 0, 0, 0.38)";
-      ctx.beginPath();
-      ctx.ellipse(0, 4, player.r * 0.95, player.r * 0.55, 0, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.translate(0, -player.z * 0.45);
-      ctx.scale(jumpScale, jumpScale);
-      ctx.fillStyle = "#38bdf8";
-      ctx.beginPath();
-      ctx.arc(0, 0, player.r, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.restore();
-    }
-
-    function loop(now) {
-      const dt = Math.min(0.05, (now - lastTime) / 1000);
-      lastTime = now;
-      try {
-        update(dt);
-        draw();
-      } catch (err) {
-        ctx.fillStyle = "#f8fafc";
-        ctx.font = "13px sans-serif";
-        ctx.fillText("Error: " + err.message, 16, 90);
-      }
-      requestAnimationFrame(loop);
-    }
-
-    populateTrack();
-    requestAnimationFrame(loop);
-  </script>
-</body>
-</html>
+        ctx.strokeStyle = "#f59e0b";
+        ctx.lineWidth = 4;
+        if (samples.length > 1) {
+          ctx.beginPath();
+          ctx.moveTo(samples[0].x - samples[0].nx * halfW, samples[0].y - samples[0].ny * halfW);
+          for (var k =
